@@ -34,6 +34,8 @@ That brings up the on-prem agent stack (`agent-mongo` + `agent-wsdbagent` + opti
 
 The rest of this README is developer-oriented.
 
+To change code, test it on your machine and ship it, see **[Run, test and verify locally](docs/local-development.md)**.
+
 ---
 
 ## Running with Podman
