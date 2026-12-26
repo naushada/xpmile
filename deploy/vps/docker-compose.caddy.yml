@@ -1,0 +1,12 @@
+# Only for a server that has no Caddy yet (CADDY_DIR empty in .env).
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [web]
+volumes:
+  caddy-data:
