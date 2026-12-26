@@ -8,6 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 All C++ compilation happens inside containers. There is no native build path — ACE/TAO, mongo-cxx-driver, and googletest are pre-built into a shared toolchain image `localhost/xpmile-cpp-builder:bootstrap` (built from `docker/Dockerfile.bootstrap`). Both `docker/Dockerfile` (uniservice) and `docker/Dockerfile.wsdbagent` start with `FROM ${BUILDER_IMAGE}` so the ~30 min toolchain compile is done once and reused across services. CI publishes the same image to `docker.io/naushada/xpmile-cpp-builder:bootstrap` so the workflow doesn't re-build it on every push.
 
+Step-by-step local run, test and verify guide: [`docs/local-development.md`](docs/local-development.md).
+
 ### Container stack
 
 Use `run.sh` for common operations (wraps `podman-compose`):
