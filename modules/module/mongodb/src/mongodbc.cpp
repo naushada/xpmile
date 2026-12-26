@@ -224,12 +224,16 @@ std::string MongodbClient::get_documents(const std::string &collectionName,
   auto collection =
       conn->database(m_dbName.c_str()).collection(collectionName.c_str());
 
+  // An empty string means "no filter" / "no projection", as it does through
+  // wsdbagent. from_json("") throws, which aborted local-DB mode at startup.
   mongocxx::options::find opts{};
   opts.max_time(std::chrono::milliseconds(5000))
       .no_cursor_timeout(false)
-      .projection(bsoncxx::from_json(fieldProjection.c_str()));
+      .projection(bsoncxx::from_json(
+          fieldProjection.empty() ? "{}" : fieldProjection.c_str()));
 
-  auto cursor = collection.find(bsoncxx::from_json(query.c_str()).view(), opts);
+  auto cursor = collection.find(
+      bsoncxx::from_json(query.empty() ? "{}" : query.c_str()).view(), opts);
   return cursor_to_json_array(cursor);
 }
 
