@@ -32,6 +32,65 @@ the identity provider, files and counters.
 - A component that does not support the selected backend refuses to start.
 - Changing backend is a one-off migration, which this design does not cover.
 
+### 1.2 Database location
+
+`--db-location` says where the database is. It is independent of `--db-backend`,
+and like it applies to both backends.
+
+| Value | Path to the database | Certificates |
+|---|---|---|
+| `local` (default) | the server connects itself, on the same machine or private network | none |
+| `remote` | through `wsdbagent`, for a database behind NAT | required |
+
+`--remote-db` stays as an alias for `--db-location remote`. In `local`, giving
+agent or certificate options is a startup error, so a half-configured remote
+setup cannot run unnoticed. In `remote`, missing certificates are also an error
+(today the server only warns and runs without inner TLS).
+
+### 1.3 Local Unix socket
+
+When the database runs on the same machine, it can be reached through a Unix
+domain socket, selected by the connection address. **Only the server and the
+Vaadin console may connect.**
+
+```
+MongoDB      mongodb://user:pass@%2Frun%2Fxpmile-db%2Fmongodb-27017.sock/xpmile?authSource=admin
+PostgreSQL   postgresql://user@/xpmile?host=%2Frun%2Fxpmile-db
+```
+
+The database is locked down in layers:
+
+1. **No network listener.** PostgreSQL runs with `listen_addresses = ''`.
+   MongoDB binds only the socket path. No database port is published.
+2. **Private socket directory.** A volume mounted only by the database, the
+   server and the console. It is owned by the database user and a dedicated
+   group `xpmiledb`, directory mode `0750`, socket mode `0770`.
+3. **Membership.** Only the server and console processes run with that group,
+   both as non-root users. Today both run as root, which would make the file
+   permissions meaningless.
+4. **Separate database users.** One for the server and one for the console, each
+   with only the rights it needs.
+5. **Authentication stays on.** PostgreSQL: a `pg_hba.conf` that names those two
+   users (password `scram-sha-256`, or `peer` mapped to their user ids) and ends
+   by rejecting every other `local` connection. MongoDB has no `peer`, so it
+   uses its password login.
+
+**Limits.** A socket restricts users and groups, not programs: anything running
+as a permitted user can connect, and so can the host's `root` or anyone able to
+control containers. The console has no login of its own, so whoever can reach it
+reaches the database. It must stay bound to `127.0.0.1`.
+
+**Work this implies.**
+
+- Java needs an extra library for Unix sockets with both drivers.
+- Health checks, backup, restore and seed scripts connect over TCP today and
+  must use the socket. They run inside the database container, which needs its
+  own administrator login.
+
+**Done when:** the server and console work; `ss -ltn` shows no database port; a
+container without the volume, and a user outside the group, both fail to
+connect.
+
 ## 2. Where it fits
 
 Handlers already depend on the `IMongodbClient` interface, not on MongoDB.
@@ -408,6 +467,8 @@ All identity provider routes run as `system`.
 
 ## 13. Phases
 
+0. `--db-location`, and Unix sockets for MongoDB. Both are useful before any
+   SQL work exists.
 1. Lua loader and validation.
 2. DDL generation and `--sql-plan` / `--sql-apply`.
 3. `SqlDbClient` and the query translator, plus the startup checks of 1.1.
