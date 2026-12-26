@@ -1,4 +1,4 @@
-# Publish xpmile container images and release marvel on Heroku.
+# Publish xpmile container images to Docker Hub. Nothing is deployed from here.
 #
 # Triggered on every push to main + on demand via the Actions UI.
 #
@@ -19,16 +19,8 @@
 # architecture can pull `:latest`. Compile + assembly only (~5 min/arch
 # after bootstrap is cached).
 #
-# Job 4 — xpmile-uniservice + Heroku release — needs test + bootstrap.
-# The main web app, built linux/amd64 only (Heroku Common Runtime is
-# amd64). One buildx invocation pushes the same image to FOUR targets:
-# Docker Hub (mirror) + registry.heroku.com/marvel/web + registry.
-# heroku.com/idp/web. Then `heroku container:release web` runs for
-# both apps. The IdP dyno's role is decided at deploy time by the
-# IDP_ISSUER config var on the `idp` app — when set, /api/v1/idp/*
-# and /.well-known/openid-configuration activate; when unset (as on
-# marvel) those routes return 503. See CLAUDE.md → In-house identity
-# provider, and the design's "Resolved during implementation" Q1.
+# Job 4 — xpmile-uniservice — needs test + bootstrap. The main web app,
+# built linux/amd64 only.
 #
 # Tags published:
 #   docker.io/naushada/xpmile-cpp-builder:bootstrap        (rolling)
@@ -37,19 +29,14 @@
 #   docker.io/naushada/xpmile-wsdbagent:<sha>              (immutable)
 #   docker.io/naushada/xpmile-uniservice:latest            (rolling)
 #   docker.io/naushada/xpmile-uniservice:<sha>             (immutable)
-#   registry.heroku.com/marvel/web                         (released)
-#   registry.heroku.com/idp/web                            (released)
 #
 # Required repo secrets (Settings → Secrets and variables → Actions):
 #   DOCKERHUB_USERNAME = naushada
 #   DOCKERHUB_TOKEN    = a Docker Hub access token with write scope
 #                        (NOT your account password; create one at
 #                        https://hub.docker.com/settings/security)
-#   HEROKU_API_KEY     = output of `heroku auth:token` (long-lived API
-#                        key, used to both push to registry.heroku.com
-#                        and call the Platform API release endpoint)
 
-name: Publish container images & release marvel + idp
+name: Publish container images
 
 on:
   push:
@@ -99,8 +86,7 @@ on:
       - 'docker-compose.heroku.yml'
       - '.env.agent'
       - '.github/workflows/publish-images.yml'
-  # PR runs are the merge gate: bootstrap + test only (no publish, no
-  # Heroku release — see `if:` guards on wsdbagent + uniservice jobs).
+  # PR runs are the merge gate: bootstrap + test only (no publish — see `if:` guards on wsdbagent + uniservice jobs).
   # Branch protection on `main` requires the test job's check to pass
   # before merge — see CLAUDE.md → Continuous integration.
   pull_request:
@@ -167,15 +153,6 @@ env:
   #   docker.io/naushada/xpmile-mongo:4.4.18    (Cortex-A53 / Pi 3B — pre-armv8.2-A)
   # `:latest` floats to `:7`.
   MONGO_IMAGE:      docker.io/naushada/xpmile-mongo
-  HEROKU_APP:       marvel
-  # Second Heroku app — the in-house OIDC identity provider. Per
-  # docs/design/inhouse-idp/inhouse-idp-design.md §12 (Q1 resolved
-  # during implementation), the same image deploys to both apps; what
-  # turns marvel into the IdP is the IDP_ISSUER Heroku config var on
-  # this app (when set, /api/v1/idp/* + /.well-known activate; when
-  # unset they 503). Avoids drift between two CI pipelines and keeps
-  # the InnerTLS CA single across the on-prem stack.
-  HEROKU_APP_IDP:   idp
 
 jobs:
 
@@ -218,8 +195,7 @@ jobs:
   test:
     # Build the offtarget GTest image against the just-published
     # bootstrap, then RUN it. Quality gate for every downstream job —
-    # failed tests OR a compile error stop the publish + Heroku
-    # release. Three Mongo-dependent tests are excluded by the
+    # failed tests OR a compile error stop the publish. Three Mongo-dependent tests are excluded by the
     # Dockerfile.test CMD filter; wire up a Mongo sidecar here to
     # include them.
     #
@@ -318,8 +294,8 @@ jobs:
           # UNISERVICE_REF pins to THIS workflow's per-sha uniservice tag
           # so wsdbagent bakes in the matching CA + client cert family.
           # `:latest` would be wrong — it can lag a CI release that took
-          # a different path through uniservice (e.g. Heroku release failed
-          # but Docker Hub publish succeeded).
+          # a different path through uniservice (e.g. a re-run or a
+          # release branch).
           build-args: |
             BUILDER_IMAGE=${{ env.BOOTSTRAP_IMAGE }}:bootstrap
             UNISERVICE_REF=${{ env.UNISERVICE_IMAGE }}:${{ github.sha }}
@@ -411,9 +387,9 @@ jobs:
             ${{ steps.version.outputs.tag != '' && format('{0}:{1}-{2}', env.MONGO_IMAGE, matrix.mongo_version, steps.version.outputs.tag) || '' }}
 
   uniservice:
-    name: Publish xpmile-uniservice + release marvel + idp on Heroku
+    name: Publish xpmile-uniservice
     needs: [bootstrap, test]
-    # Skip on PR runs — never push to Docker Hub or release on Heroku
+    # Skip on PR runs — never push to Docker Hub
     # from a PR branch. Only on push to main / manual dispatch.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -434,13 +410,6 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Log in to Heroku container registry
-        uses: docker/login-action@v3
-        with:
-          registry: registry.heroku.com
-          username: _
-          password: ${{ secrets.HEROKU_API_KEY }}
-
       # Same version-tag-from-ref logic as the wsdbagent + mongo jobs.
       - name: Compute version tag from git ref
         id: version
@@ -454,22 +423,11 @@ jobs:
             echo "tag=" >> "$GITHUB_OUTPUT"
           fi
 
-      # Build amd64 only (Heroku is amd64). The same manifest is pushed
-      # to both Docker Hub (mirror) and registry.heroku.com/marvel/web
-      # in one shot — the Docker Hub copy is what `./run-agent.sh
-      # refresh-certs` pulls on the on-prem MongoDB machine.
-      #
-      # provenance: false + outputs: oci-mediatypes=false — Heroku's
-      # registry rejects OCI manifest lists and the buildx attestation
-      # manifest. Together these tell buildx to emit a plain Docker
-      # v2s2 manifest (matches what `podman push --format=v2s2` does
-      # in deploy-heroku.sh), which both Heroku and Docker Hub accept.
-      # Without `oci-mediatypes=false`, the push currently succeeds
-      # because Heroku's CLI re-resolves the digest at release time,
-      # but a future Heroku tightening or buildx upgrade can resurface
-      # the "manifest unknown" / 404 errors we hit on PR #8's first
-      # uniservice job. Mirrors onprem-pbx publish-cloud.
-      - name: Build + push uniservice (amd64) to Docker Hub + Heroku
+      # amd64 only. The Docker Hub copy is what the server runs and what
+      # `./run-agent.sh refresh-certs` pulls on the on-prem MongoDB machine.
+      # provenance: false + oci-mediatypes=false emit a plain Docker v2s2
+      # manifest rather than an OCI index.
+      - name: Build + push uniservice (amd64) to Docker Hub
         id: build
         uses: docker/build-push-action@v5
         with:
@@ -483,44 +441,15 @@ jobs:
             BUILDER_IMAGE=${{ env.BOOTSTRAP_IMAGE }}:bootstrap
             UI_BUST=${{ github.sha }}
           # tags list:
-          #   :latest                          rolling on main
-          #   :<sha>                           immutable per commit
-          #   :<release_tag>                   only on release branch / tag push (e.g. :v1.1.0)
-          #   registry.heroku.com/.../web      release-track artifact for `heroku container:release`
+          #   :latest          rolling on main
+          #   :<sha>           immutable per commit
+          #   :<release_tag>   only on release branch / tag push (e.g. :v1.1.0)
           tags: |
             ${{ env.UNISERVICE_IMAGE }}:latest
             ${{ env.UNISERVICE_IMAGE }}:${{ github.sha }}
             ${{ steps.version.outputs.tag != '' && format('{0}:{1}', env.UNISERVICE_IMAGE, steps.version.outputs.tag) || '' }}
-            registry.heroku.com/${{ env.HEROKU_APP }}/web
-            registry.heroku.com/${{ env.HEROKU_APP_IDP }}/web
           cache-from: type=registry,ref=${{ env.UNISERVICE_IMAGE }}:buildcache
           cache-to:   type=registry,ref=${{ env.UNISERVICE_IMAGE }}:buildcache,mode=max
-
-      # Release on Heroku via the official CLI. The earlier approach
-      # (PATCH /formation with the buildx-reported digest) hit
-      # `record not_found` because Heroku's registry stores its own
-      # digest after the push, distinct from the OCI manifest digest
-      # buildx emits. The CLI re-resolves the digest from the registry,
-      # so it always uses the right one. Matches onprem-pbx's pattern.
-      - name: Install Heroku CLI (one-shot, ~10 s)
-        run: curl -fsSL https://cli-assets.heroku.com/install.sh | sudo sh
-
-      - name: Release marvel on Heroku (heroku container:release web)
-        env:
-          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
-        run: heroku container:release web --app "${HEROKU_APP}"
-
-      # Release the SAME image (just pushed in the build step above) on
-      # the idp Heroku app. Both apps now run identical bits; what makes
-      # the idp dyno serve IdP traffic is the IDP_ISSUER config var
-      # (set via `heroku config:set IDP_ISSUER=https://idp-<hash>.herokuapp.com --app idp`).
-      # When unset on the marvel dyno every /api/v1/idp/* + /.well-known
-      # route returns 503 — the dyno role is a deploy-time decision with
-      # zero state to plumb. See CLAUDE.md → In-house identity provider.
-      - name: Release idp on Heroku (heroku container:release web)
-        env:
-          HEROKU_API_KEY: ${{ secrets.HEROKU_API_KEY }}
-        run: heroku container:release web --app "${HEROKU_APP_IDP}"
 
   # ── Job 5 ── xpmile-pull binary + runc-bundle tarball ──────────────────
   #
