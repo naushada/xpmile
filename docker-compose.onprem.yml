@@ -53,6 +53,7 @@ services:
         --mongo-db-connection-pool ${MONGO_POOL:-20}
         --mongo-db-uri mongodb://${MONGO_APP_USER:-xpmile}:${MONGO_APP_PASS:-xpmile_pass}@mongodb:27017/${MONGO_DB:-xpmile}?authSource=admin&maxPoolSize=${MONGO_POOL:-20}
       REMOTE_DB: "${REMOTE_DB:-}"
+      XPMILE_API_KEY: "${XPMILE_API_KEY:-}"
     ports:
       - "${HOST_PORT:-8080}:${PORT:-8080}"
     networks:
@@ -75,6 +76,9 @@ services:
     environment:
       XPMILE_BACKEND_BASE_URL: "${XPMILE_BACKEND_BASE_URL:-http://app:8080}"   # set in .env for remote targets
       XPMILE_BACKEND_API_KEY: "${XPMILE_API_KEY:-}"
+      # The SSO and IdP views read and write MongoDB directly.
+      XPMILE_MONGO_URI: "mongodb://${MONGO_APP_USER:-xpmile}:${MONGO_APP_PASS:-xpmile_pass}@mongodb:27017/${MONGO_DB:-xpmile}?authSource=admin"
+      XPMILE_MONGO_DATABASE: "${MONGO_DB:-xpmile}"
     ports:
       - "${ONPREM_PORT:-8090}:8090"
     networks:

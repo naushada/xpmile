@@ -74,7 +74,34 @@ curl -s -o /dev/null -w '%{http_code}\n' -b /tmp/xpmile.cookies $U/api/v1/accoun
 
 Then use the screens your change touches.
 
-## 5. Ship it
+## 5. Admin console (Vaadin)
+
+`docker-compose.onprem.yml` runs MongoDB, the app and the console together. No
+Java or Maven is needed on your machine.
+
+```sh
+./run.sh stop                          # it reuses the same container names
+export XPMILE_API_KEY=local-dev-key    # the app and the console must match
+ONPREM_PORT=127.0.0.1:8090 podman-compose -f docker-compose.onprem.yml up -d --build
+```
+
+Open <http://localhost:8090>. Stop it with
+`podman-compose -f docker-compose.onprem.yml down`.
+
+The console has **no login**, so keep it bound to `127.0.0.1` as above. Without
+`XPMILE_API_KEY` its account and shipment screens get 401.
+
+After changing code under `onprem/`, rebuild only the console:
+
+```sh
+podman-compose -f docker-compose.onprem.yml up -d --build --no-deps onprem-ui
+```
+
+To manage a deployed server instead, set `XPMILE_BACKEND_BASE_URL` to its URL
+and `XPMILE_API_KEY` to the key in its `.env`. The SSO and IdP screens still use
+your local database: the server's MongoDB is not exposed.
+
+## 6. Ship it
 
 1. Create a branch, commit, push and open a pull request. CI runs the tests.
 2. Merge, then wait for the *Publish container images* run on `main` to finish.
