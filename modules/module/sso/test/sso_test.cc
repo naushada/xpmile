@@ -2000,3 +2000,32 @@ TEST(AuthEnforcementTest, ExemptEndpoint_NoSession_StillServed) {
   EXPECT_TRUE(sso::sso_authorize("/api/v1/sso/providers", false));
   EXPECT_TRUE(sso::sso_authorize("/api/v1/sso/callback/okta", false));
 }
+
+TEST(AuthEnforcementTest, IdpRoutes_DoTheirOwnAuth) {
+  EXPECT_TRUE(sso::sso_authorize("/api/v1/idp/token", false));
+}
+
+TEST(AuthEnforcementTest, ApiKey_MustMatchExactly) {
+  EXPECT_TRUE(sso::sso_api_key_ok("k3y", "k3y"));
+  EXPECT_FALSE(sso::sso_api_key_ok("k3Y", "k3y"));
+  EXPECT_FALSE(sso::sso_api_key_ok("k3y-longer", "k3y"));
+  EXPECT_FALSE(sso::sso_api_key_ok("", "k3y"));
+}
+
+TEST(AuthEnforcementTest, ApiKey_UnsetAdmitsNobody) {
+  EXPECT_FALSE(sso::sso_api_key_ok("", ""));
+  EXPECT_FALSE(sso::sso_api_key_ok("anything", ""));
+}
+
+TEST(PathSafetyTest, DotDotSegments_Rejected) {
+  EXPECT_FALSE(sso::sso_path_is_safe("/webui/../../etc/passwd"));
+  EXPECT_FALSE(sso::sso_path_is_safe("/assets/.."));
+  EXPECT_FALSE(sso::sso_path_is_safe("../x"));
+}
+
+TEST(PathSafetyTest, OrdinaryPaths_Accepted) {
+  EXPECT_TRUE(sso::sso_path_is_safe("/"));
+  EXPECT_TRUE(sso::sso_path_is_safe("/webui/main.abc123.js"));
+  EXPECT_TRUE(sso::sso_path_is_safe("/webui/a..b.png"));
+  EXPECT_TRUE(sso::sso_path_is_safe("/api/v1/shipment/shipping"));
+}

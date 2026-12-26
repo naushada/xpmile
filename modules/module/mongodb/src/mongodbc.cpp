@@ -224,12 +224,16 @@ std::string MongodbClient::get_documents(const std::string &collectionName,
   auto collection =
       conn->database(m_dbName.c_str()).collection(collectionName.c_str());
 
+  // An empty string means "no filter" / "no projection", as it does through
+  // wsdbagent. from_json("") throws, which aborted local-DB mode at startup.
   mongocxx::options::find opts{};
   opts.max_time(std::chrono::milliseconds(5000))
       .no_cursor_timeout(false)
-      .projection(bsoncxx::from_json(fieldProjection.c_str()));
+      .projection(bsoncxx::from_json(
+          fieldProjection.empty() ? "{}" : fieldProjection.c_str()));
 
-  auto cursor = collection.find(bsoncxx::from_json(query.c_str()).view(), opts);
+  auto cursor = collection.find(
+      bsoncxx::from_json(query.empty() ? "{}" : query.c_str()).view(), opts);
   return cursor_to_json_array(cursor);
 }
 
@@ -258,7 +262,12 @@ std::string MongodbClient::create_document(const std::string &dbName,
   auto result = collection.insert_one(document.view());
 
   if (result) {
-    std::string oid = result->inserted_id().get_oid().value.to_string();
+    // Callers may supply their own string _id (sessions do); get_oid() on
+    // one throws. Don't log it: for a session the _id is the cookie value.
+    const auto id = result->inserted_id();
+    if (id.type() == bsoncxx::type::k_utf8)
+      return id.get_utf8().value.to_string();
+    std::string oid = id.get_oid().value.to_string();
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("%D [MongodbClient:%t] %M %N:%l inserted OID: %s\n"),
                oid.c_str()));

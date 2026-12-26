@@ -734,7 +734,10 @@ Vaadin app has no automated-test harness (same as Angular, §9 / Phase D).
 
 ### Still open
 
-1. **Blanket auth enforcement.** Should every `/api/v1/*` endpoint require a
+1. **Blanket auth enforcement.** *Resolved: enforced on every `/api/v1/*`
+   route except login, `/sso/` and `/idp/`; callers without a session send
+   `X-Api-Key` matching `XPMILE_API_KEY`. Role-based authorisation is still
+   open.* Original question: Should every `/api/v1/*` endpoint require a
    valid session, or only a defined protected set? Blanket enforcement is the
    secure default but risks breaking the on-prem Vaadin console and the legacy
    `GET /api/v1/account/account` path. Recommendation: protected set in Phase

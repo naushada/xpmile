@@ -2,6 +2,7 @@
 #include "emailservice.hpp"
 #include "http_parser.hpp"
 #include "idp_authorize.hpp"
+#include "sso_authz.hpp"
 #include "idp_discovery.hpp"
 #include "idp_end_session.hpp"
 #include "idp_jwks.hpp"
@@ -296,6 +297,28 @@ std::int32_t MicroService::process_request(ACE_HANDLE handle, std::string &req,
   if (m_parent != nullptr) {
     m_authContext = resolve_session(http.get_element("cookie"),
                                     m_parent->sessionManager());
+  }
+
+  // Refuse `..` before any route sees the path: the static-file branches
+  // would follow it out of the web root.
+  if (!sso::sso_path_is_safe(http.uri())) {
+    return http_send(handle, build_responseERROR(
+        "{\"status\":\"failure\",\"cause\":\"Invalid path\",\"error\":400}",
+        "400 Bad Request"));
+  }
+
+  // Login enforcement. OPTIONS is exempt because preflights carry no cookie.
+  if (http.method() != "OPTIONS") {
+    const char *api_key = std::getenv("XPMILE_API_KEY");
+    const bool authenticated =
+        m_authContext.valid ||
+        sso::sso_api_key_ok(http.get_element("x-api-key"),
+                            api_key ? api_key : "");
+    if (!sso::sso_authorize(http.uri(), authenticated)) {
+      return http_send(handle, build_responseERROR(
+          "{\"status\":\"failure\",\"cause\":\"Login required\",\"error\":401}",
+          "401 Unauthorized"));
+    }
   }
 
   std::string rsp;

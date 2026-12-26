@@ -18,6 +18,10 @@ public class BackendConfig {
     @Value("${xpmile.backend.base-url}")
     private String baseUrl;
 
+    /** Must equal XPMILE_API_KEY on the backend; the console has no session. */
+    @Value("${xpmile.backend.api-key:}")
+    private String apiKey;
+
     public String getBaseUrl() {
         return baseUrl;
     }
@@ -31,6 +35,9 @@ public class BackendConfig {
                                                 ClientHttpRequestExecution execution) throws IOException {
                 request.getHeaders().set("onprem-ui", "onprem-ui");
                 request.getHeaders().set("client", "onprem-xpmil-v.0.1");
+                if (!apiKey.isEmpty()) {
+                    request.getHeaders().set("X-Api-Key", apiKey);
+                }
                 return execution.execute(request, body);
             }
         }));

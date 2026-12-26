@@ -8,9 +8,9 @@
  * @brief Endpoint auth-enforcement predicate (Phase F.2,
  *        docs/design/sso/sso-design.md §14 Q1).
  *
- * This is the decision logic only. Wiring it into process_request as live
- * 401 enforcement is deferred — blanket enforcement needs a full caller audit
- * and an auth path for the on-prem Vaadin console (§14 Q1).
+ * process_request enforces this on every request except CORS preflights.
+ * Browsers authenticate with the session cookie; callers that cannot hold a
+ * session (on-prem Vaadin console, scripts) send the X-Api-Key header.
  */
 namespace sso {
 
@@ -18,8 +18,9 @@ namespace sso {
  * @brief Does reaching this request URI require a valid session?
  *
  * Exempt: non-`/api/v1/` routes (static assets), the password-login endpoint,
- * and the SSO flow — `/api/v1/sso/` paths run before a session exists, since a
- * session is their output. Every other `/api/v1/` route is protected.
+ * the SSO flow — `/api/v1/sso/` paths run before a session exists, since a
+ * session is their output — and `/api/v1/idp/`, whose handlers do their own
+ * OIDC authentication. Every other `/api/v1/` route is protected.
  */
 bool sso_requires_session(const std::string &uri);
 
@@ -29,6 +30,21 @@ bool sso_requires_session(const std::string &uri);
  *         reached without a valid session and must be rejected with 401.
  */
 bool sso_authorize(const std::string &uri, bool has_valid_session);
+
+/**
+ * @brief Does @p presented match the configured service key?
+ *
+ * False when either is empty, so an unset key admits nobody.
+ */
+bool sso_api_key_ok(const std::string &presented, const std::string &expected);
+
+/**
+ * @brief Is the decoded request path free of `..` segments?
+ *
+ * The static-file routes append the path to a directory, so `..` would read
+ * any file the process can.
+ */
+bool sso_path_is_safe(const std::string &uri);
 
 } // namespace sso
 
