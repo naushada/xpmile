@@ -262,7 +262,12 @@ std::string MongodbClient::create_document(const std::string &dbName,
   auto result = collection.insert_one(document.view());
 
   if (result) {
-    std::string oid = result->inserted_id().get_oid().value.to_string();
+    // Callers may supply their own string _id (sessions do); get_oid() on
+    // one throws. Don't log it: for a session the _id is the cookie value.
+    const auto id = result->inserted_id();
+    if (id.type() == bsoncxx::type::k_utf8)
+      return id.get_utf8().value.to_string();
+    std::string oid = id.get_oid().value.to_string();
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("%D [MongodbClient:%t] %M %N:%l inserted OID: %s\n"),
                oid.c_str()));
