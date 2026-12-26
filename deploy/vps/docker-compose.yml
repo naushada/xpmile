@@ -1,0 +1,32 @@
+name: xpmile
+services:
+  mongodb:
+    image: docker.io/naushada/xpmile-mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${ROOT_PASS:?set it in .env}
+      MONGO_APP_USER: xpmile
+      MONGO_APP_PASS: ${APP_PASS:?set it in .env}
+    volumes:
+      - mongo-data:/data/db
+  xpmile-app:
+    image: ${APP_IMAGE:-docker.io/naushada/xpmile-uniservice:latest}
+    restart: unless-stopped
+    depends_on: [mongodb]
+    environment:
+      XPMILE_API_KEY: ${XPMILE_API_KEY:-}
+      ARGS: >-
+        --server-worker 5
+        --mongo-db-name xpmile
+        --mongo-db-connection-pool 20
+        --mongo-db-uri mongodb://xpmile:${APP_PASS}@mongodb:27017/xpmile?authSource=admin
+    networks: [default, web]
+volumes:
+  mongo-data:
+networks:
+  default:
+  # the network the reverse proxy is on (CADDY_NETWORK in .env)
+  web:
+    external: true
+    name: ${CADDY_NETWORK:?set it in .env}
