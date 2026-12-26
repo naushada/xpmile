@@ -425,6 +425,7 @@ services:
       # Vaadin app. Require XPMILE_BACKEND_BASE_URL explicitly instead; the
       # .env.agent template already sets it.
       XPMILE_BACKEND_BASE_URL: "${XPMILE_BACKEND_BASE_URL:?XPMILE_BACKEND_BASE_URL must be set in .env}"
+      XPMILE_BACKEND_API_KEY: "${XPMILE_API_KEY:-}"
       XPMILE_MONGO_URI: "mongodb://${MONGO_APP_USER:-xpmile}:${MONGO_APP_PASS:-xpmile_pass}@mongodb:27017/${MONGO_DB:-xpmile}?authSource=admin"
       XPMILE_MONGO_DATABASE: "${MONGO_DB:-xpmile}"
     ports:

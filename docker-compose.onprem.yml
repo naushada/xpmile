@@ -74,6 +74,7 @@ services:
     restart: unless-stopped
     environment:
       XPMILE_BACKEND_BASE_URL: "${XPMILE_BACKEND_BASE_URL:-http://app:8080}"   # set in .env for remote targets
+      XPMILE_BACKEND_API_KEY: "${XPMILE_API_KEY:-}"
     ports:
       - "${ONPREM_PORT:-8090}:8090"
     networks:

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import ssl
 import sys
 import time
@@ -122,6 +123,7 @@ def post_json(url: str, payload: Any, timeout: float, ctx: ssl.SSLContext) -> tu
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "xpmile-bench/1.0",
+            "X-Api-Key": os.environ.get("XPMILE_API_KEY", ""),
         },
     )
     try:
