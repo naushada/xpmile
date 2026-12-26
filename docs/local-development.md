@@ -82,11 +82,22 @@ Java or Maven is needed on your machine.
 ```sh
 ./run.sh stop                          # it reuses the same container names
 export XPMILE_API_KEY=local-dev-key    # the app and the console must match
-ONPREM_PORT=127.0.0.1:8090 podman-compose -f docker-compose.onprem.yml up -d --build
+XPMILE_BACKEND_BASE_URL=http://app:8080 ONPREM_PORT=127.0.0.1:8090 \
+  podman-compose -f docker-compose.onprem.yml up -d --build
 ```
 
 Open <http://localhost:8090>. Stop it with
 `podman-compose -f docker-compose.onprem.yml down`.
+
+`XPMILE_BACKEND_BASE_URL` is set on the command line so that a value in `.env`
+cannot point your local console at a live server.
+
+Locally, `XPMILE_API_KEY` is any string you choose. A deployed server has its own,
+generated once and kept in its `.env`:
+
+```sh
+ssh <your-vps> 'grep ^XPMILE_API_KEY= /opt/xpmile/.env'
+```
 
 The console has **no login**, so keep it bound to `127.0.0.1` as above. Without
 `XPMILE_API_KEY` its account and shipment screens get 401.
@@ -94,7 +105,8 @@ The console has **no login**, so keep it bound to `127.0.0.1` as above. Without
 After changing code under `onprem/`, rebuild only the console:
 
 ```sh
-podman-compose -f docker-compose.onprem.yml up -d --build --no-deps onprem-ui
+XPMILE_BACKEND_BASE_URL=http://app:8080 ONPREM_PORT=127.0.0.1:8090 \
+  podman-compose -f docker-compose.onprem.yml up -d --build --no-deps onprem-ui
 ```
 
 To manage a deployed server instead, set `XPMILE_BACKEND_BASE_URL` to its URL
