@@ -356,7 +356,10 @@ mTLS agent port (all four required together):
 
 When `--agent-port` and all three TLS flags are provided, `WsDbServer` binds its own
 `ACE_SSL_SOCK_Acceptor` on that port and handles the WebSocket upgrade itself. Without
-them, `WsDbServer` falls back to the `on_agent_connected` path (Heroku mode).
+`--agent-port`, `WsDbServer` uses the `on_agent_connected` path (Heroku mode).
+
+The three `--tls-*` options are required in remote mode, with or without
+`--agent-port`. The image supplies its built-in certificates.
 
 ---
 

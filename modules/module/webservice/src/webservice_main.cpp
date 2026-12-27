@@ -1,3 +1,4 @@
+#include "db_options.hpp"
 #include "emailservice.hpp"
 #include "webservice.hpp"
 #include "wsdbproxy.hpp"
@@ -25,7 +26,10 @@ void print_usage(const char *prog) {
                       "  --email-from-name        <name>  Outgoing email display name\n"
                       "  --email-from-id          <addr>  Outgoing email address\n"
                       "  --email-from-password    <pw>    Outgoing email password\n"
-                      "  --remote-db                      Use WebSocket DB proxy (ws-db-agent)\n"
+                      "  --db-location  <local|remote>    Where the database is    (default: local)\n"
+                      "                                   remote: reached through ws-db-agent;\n"
+                      "                                   needs --tls-cert, --tls-key, --tls-ca\n"
+                      "  --remote-db                      Same as --db-location remote\n"
                       "  --agent-port             <n>     Dedicated mTLS port for ws-db-agent\n"
                       "  --tls-cert               <path>  Server certificate (PEM, mTLS mode)\n"
                       "  --tls-key                <path>  Server private key  (PEM, mTLS mode)\n"
@@ -44,7 +48,7 @@ int main(int argc, char *argv[]) {
 
   std::array<std::string, N> opt{};
 
-  ACE_Get_Opt args(argc, argv, ACE_TEXT("s:p:w:u:c:d:n:i:o:a:e:k:q:rhm"), 1);
+  ACE_Get_Opt args(argc, argv, ACE_TEXT("s:p:w:u:c:d:n:i:o:a:e:k:q:l:rhm"), 1);
   args.long_option(ACE_TEXT("server-ip"),               's', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("server-port"),             'p', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("server-worker"),           'w', ACE_Get_Opt::ARG_REQUIRED);
@@ -54,6 +58,7 @@ int main(int argc, char *argv[]) {
   args.long_option(ACE_TEXT("email-from-name"),         'n', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("email-from-id"),           'i', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("email-from-password"),     'o', ACE_Get_Opt::ARG_REQUIRED);
+  args.long_option(ACE_TEXT("db-location"),             'l', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("remote-db"),               'r', ACE_Get_Opt::NO_ARG);
   args.long_option(ACE_TEXT("agent-port"),              'a', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("tls-cert"),                'e', ACE_Get_Opt::ARG_REQUIRED);
@@ -77,6 +82,7 @@ int main(int argc, char *argv[]) {
     {'e', Arg::TLS_CERT},
     {'k', Arg::TLS_KEY},
     {'q', Arg::TLS_CA},
+    {'l', Arg::DB_LOCATION},
   };
 
   int c;
@@ -98,7 +104,21 @@ int main(int argc, char *argv[]) {
 
   const int port      = opt_int(opt, Arg::SERVER_PORT,        8080);
   const int worker    = opt_int(opt, Arg::SERVER_WORKER_NODE, 10);
-  const bool remoteDb = !opt[idx(Arg::REMOTE_DB)].empty();
+  DbOptionsInput dbIn;
+  dbIn.location   = opt[idx(Arg::DB_LOCATION)];
+  dbIn.remote_db  = !opt[idx(Arg::REMOTE_DB)].empty();
+  dbIn.uri        = opt[idx(Arg::DB_URI)];
+  dbIn.agent_port = opt[idx(Arg::AGENT_PORT)];
+  dbIn.tls_cert   = opt[idx(Arg::TLS_CERT)];
+  dbIn.tls_key    = opt[idx(Arg::TLS_KEY)];
+  dbIn.tls_ca     = opt[idx(Arg::TLS_CA)];
+  const DbOptions dbOptions = resolve_db_options(dbIn);
+  if (!dbOptions.error.empty()) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%D [WebServer:%t] %M %N:%l %s\n"),
+               dbOptions.error.c_str()));
+    return -1;
+  }
+  const bool remoteDb = dbOptions.remote;
   const bool migrate  = !opt[idx(Arg::MIGRATE_PASSWORDS)].empty();
 
   if (migrate) {
@@ -136,8 +156,9 @@ int main(int argc, char *argv[]) {
     const std::string &tlsKey    = opt[idx(Arg::TLS_KEY)];
     const std::string &tlsCa     = opt[idx(Arg::TLS_CA)];
 
+    // resolve_db_options() has made sure the three certificate paths are set.
     std::unique_ptr<WsDbServer> wsServer;
-    if (!agentPort.empty() && !tlsCert.empty() && !tlsKey.empty() && !tlsCa.empty()) {
+    if (!agentPort.empty()) {
       WsDbServer::TlsConfig tls;
       tls.port = static_cast<std::uint16_t>(std::stoi(agentPort));
       tls.cert = tlsCert;
@@ -147,18 +168,12 @@ int main(int argc, char *argv[]) {
       ACE_DEBUG((LM_DEBUG,
                  ACE_TEXT("%D [WebServer:%t] %M %N:%l "
                           "mTLS agent acceptor on port %s\n"), agentPort.c_str()));
-    } else if (!tlsCert.empty() && !tlsKey.empty()) {
+    } else {
       wsServer = std::make_unique<WsDbServer>(tlsCert, tlsKey, tlsCa);
       ACE_DEBUG((LM_DEBUG,
                  ACE_TEXT("%D [WebServer:%t] %M %N:%l "
                           "Heroku mode with inner TLS (cert=%s)\n"),
                  tlsCert.c_str()));
-    } else {
-      ACE_ERROR((LM_WARNING,
-                 ACE_TEXT("%D [WebServer:%t] %M %N:%l "
-                          "--tls-cert/--tls-key not set — inner TLS disabled "
-                          "(agent traffic will not be encrypted)\n")));
-      wsServer = std::make_unique<WsDbServer>();
     }
 
     auto proxy = std::make_unique<WsMongodbProxy>(*wsServer);

@@ -77,6 +77,7 @@ enum class CommandArgumentName : std::uint32_t {
   TLS_KEY,
   TLS_CA,
   MIGRATE_PASSWORDS,
+  DB_LOCATION,
   MAX_CMD_ARG
 };
 

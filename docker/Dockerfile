@@ -182,8 +182,12 @@ WORKDIR /opt/xAPP/granada
 # CMD_ARGS: --server-ip <ip> --server-port <port> --server-worker <n>
 #           --mongo-db-name <name> --mongo-db-connection-pool <n> --mongo-db-uri <uri>
 # Set REMOTE_DB=1 in the container environment to enable --remote-db mode.
-ENV ARGS="--server-worker 5 --tls-cert /opt/xAPP/granada/certs/server.crt --tls-key /opt/xAPP/granada/certs/server.key --tls-ca /opt/xAPP/granada/certs/ca.crt"
+ENV ARGS="--server-worker 5"
 ENV PORT=8080
 ENV REMOTE_DB=""
+# Remote mode is REMOTE_DB=1, or --remote-db / --db-location remote in ARGS.
+# REMOTE_ARGS is added only then; --tls-* in ARGS comes later and so wins.
+ENV REMOTE_ARGS="--remote-db --tls-cert /opt/xAPP/granada/certs/server.crt --tls-key /opt/xAPP/granada/certs/server.key --tls-ca /opt/xAPP/granada/certs/ca.crt"
 
-CMD /opt/xAPP/granada/uniservice --server-port ${PORT} ${ARGS} ${REMOTE_DB:+--remote-db}
+CMD case " ${ARGS} " in *" --remote-db "*|*" --db-location remote "*) REMOTE_DB=1;; esac; \
+    /opt/xAPP/granada/uniservice --server-port ${PORT} ${REMOTE_DB:+${REMOTE_ARGS}} ${ARGS}
