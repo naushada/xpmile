@@ -164,6 +164,12 @@ public:
       const std::vector<std::string> &allow_list);
   ///@}
 
+  /** @name Per-request caller (set by process_request; tests set it directly) */
+  ///@{
+  void set_auth_context(const sso::AuthContext &ctx) { m_authContext = ctx; }
+  void set_service_caller(bool service) { m_serviceCaller = service; }
+  ///@}
+
   /**
    * @brief Resolve a request's session cookie to an AuthContext.
    *
@@ -277,6 +283,13 @@ private:
   std::string m_requestOrigin;
   std::vector<std::string> m_corsAllowList;
   sso::AuthContext m_authContext;
+  bool m_serviceCaller = false; ///< request carried a valid X-Api-Key
+
+  /// May manage accounts: an Admin session, or the service key.
+  bool is_admin() const;
+  /// May read any account: an admin or an Employee.
+  bool is_staff() const;
+  std::string build_forbidden();
 };
 
 /**

@@ -1,4 +1,6 @@
 #include "webservice.hpp"
+
+#include <set>
 #include "emailservice.hpp"
 #include "http_parser.hpp"
 #include "idp_authorize.hpp"
@@ -182,6 +184,22 @@ std::int32_t http_send(ACE_HANDLE handle, const std::string &rsp) {
  * @param dbInst instance of mongodb driver
  * @return std::string
  */
+bool MicroService::is_admin() const {
+  return m_serviceCaller ||
+         (m_authContext.valid && m_authContext.role == "Admin");
+}
+
+bool MicroService::is_staff() const {
+  return is_admin() ||
+         (m_authContext.valid && m_authContext.role == "Employee");
+}
+
+std::string MicroService::build_forbidden() {
+  return build_responseERROR(
+      "{\"status\":\"failure\",\"cause\":\"Not allowed\",\"error\":403}",
+      "403 Forbidden");
+}
+
 std::string MicroService::handle_DELETE(std::string &in,
                                         IMongodbClient &dbInst) {
   Http http(in);
@@ -236,6 +254,8 @@ std::string MicroService::handle_DELETE(std::string &in,
     // Account deletion. Used by the on-prem Vaadin admin tool's "Delete"
     // action. Requires an accountCode query param so we never accidentally
     // wipe the whole collection if the caller's filter is empty.
+    if (!is_admin())
+      return build_forbidden();
     const std::string coll("account");
     const std::string accCode = http.get_element("accountCode");
     if (accCode.empty()) {
@@ -308,12 +328,11 @@ std::int32_t MicroService::process_request(ACE_HANDLE handle, std::string &req,
   }
 
   // Login enforcement. OPTIONS is exempt because preflights carry no cookie.
+  const char *api_key = std::getenv("XPMILE_API_KEY");
+  m_serviceCaller = sso::sso_api_key_ok(http.get_element("x-api-key"),
+                                        api_key ? api_key : "");
   if (http.method() != "OPTIONS") {
-    const char *api_key = std::getenv("XPMILE_API_KEY");
-    const bool authenticated =
-        m_authContext.valid ||
-        sso::sso_api_key_ok(http.get_element("x-api-key"),
-                            api_key ? api_key : "");
+    const bool authenticated = m_authContext.valid || m_serviceCaller;
     if (!sso::sso_authorize(http.uri(), authenticated)) {
       return http_send(handle, build_responseERROR(
           "{\"status\":\"failure\",\"cause\":\"Login required\",\"error\":401}",
@@ -840,6 +859,8 @@ std::string MicroService::handle_account_POST(std::string &in,
     return (handle_account_login_POST(in, dbInst));
 
   } else if (!uri.compare("/api/v1/account/account")) {
+    if (!is_admin())
+      return build_forbidden();
     std::string collectionName("account");
     /*We need newly created account Code */
     std::string projection("{\"_id\" : false, \"accountCode\" : true}");
@@ -1396,7 +1417,10 @@ std::string MicroService::handle_account_GET(std::string &in,
     return {};
 
   const std::string collection("account");
-  const json projection = {{"_id", false}};
+  // Password fields never leave the server.
+  const json projection = {{"_id", false},
+                           {"loginCredentials.passwordHash", false},
+                           {"loginCredentials.accountPassword", false}};
 
   // Fetch a single document; return OK on hit, ERROR with given status on miss
   auto fetch_one = [&](const json &doc, const std::string &http_err,
@@ -1413,6 +1437,14 @@ std::string MicroService::handle_account_GET(std::string &in,
   const auto userId = http.get_element("userId");
   const auto pwd = http.get_element("password");
   const auto accCode = http.get_element("accountCode");
+
+  // Anyone who is not staff may read their own record only.
+  if (!is_staff()) {
+    const auto &target = (!userId.empty() && !pwd.empty()) ? userId : accCode;
+    if (!m_authContext.valid || target.empty() ||
+        target != m_authContext.account_code)
+      return build_forbidden();
+  }
 
   if (!userId.empty() && !pwd.empty()) {
     json doc = {{"loginCredentials.accountCode", userId},
@@ -1625,6 +1657,14 @@ std::string MicroService::handle_inventory_PUT(std::string &in,
   if (!acc.empty())
     query["accountCode"] = acc;
 
+  // An empty filter would change every item.
+  if (query.empty()) {
+    json err = {{"status", "failure"},
+                {"cause", "Missing sku or accountCode"},
+                {"error", 400}};
+    return build_responseERROR(err.dump(), "400 Bad Request");
+  }
+
   const int delta = isUpdate.empty() ? -std::stoi(qty) : std::stoi(qty);
   json doc = {{"$inc", {{"qty", delta}}}};
 
@@ -1645,29 +1685,81 @@ std::string MicroService::handle_account_PUT(std::string &in,
   if (http.uri() != "/api/v1/account/account")
     return {};
 
-  const auto content = http.body();
+  auto bad_request = [this](const char *cause) {
+    json err = {{"status", "failure"}, {"cause", cause}, {"error", 400}};
+    return build_responseERROR(err.dump(), "400 Bad Request");
+  };
+
+  // Without it the filter would be empty and match every account.
   const auto accCode = http.get_element("userId");
+  if (accCode.empty())
+    return bad_request("Missing userId");
 
-  json body = json::parse(content);
+  const bool admin = is_admin();
+  if (!admin &&
+      (!m_authContext.valid || accCode != m_authContext.account_code))
+    return build_forbidden();
 
-  // Hash plain-text password if present in the update body
-  if (body.contains("loginCredentials") && body["loginCredentials"].is_object()) {
-    auto &lc = body["loginCredentials"];
-    if (lc.contains("accountPassword") && lc["accountPassword"].is_string()) {
-      std::string plain = lc["accountPassword"].get<std::string>();
-      lc["passwordHash"] = MongodbClient::hash_password(plain);
-      lc.erase("accountPassword");
+  const json body = json::parse(http.body(), nullptr, false);
+  if (!body.is_object())
+    return bad_request("Invalid JSON");
+
+  // Dotted paths, so that $set changes single fields: setting a whole section
+  // would drop whatever the request leaves out, such as the password hash.
+  json set = json::object();
+  for (const auto &[key, value] : body.items()) {
+    if (value.is_object() && (key == "loginCredentials" ||
+                              key == "personalInfo" || key == "customerInfo")) {
+      for (const auto &[sub, subValue] : value.items())
+        set[key + "." + sub] = subValue;
+    } else {
+      set[key] = value;
     }
   }
 
-  json query = json::object();
-  if (!accCode.empty())
-    query = {{"loginCredentials.accountCode", accCode}};
+  // A blank password field means "leave it as it is".
+  const std::string password_key("loginCredentials.accountPassword");
+  if (set.contains(password_key) &&
+      (set[password_key].is_null() || set[password_key] == ""))
+    set.erase(password_key);
 
-  json doc = {{"$set", body}};
+  if (!admin) {
+    // Restating one's own account code is harmless.
+    const std::string code_key("loginCredentials.accountCode");
+    if (set.contains(code_key) && set[code_key] == accCode)
+      set.erase(code_key);
 
-  ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l doc:%s query:%s\n"),
-             doc.dump().c_str(), query.dump().c_str()));
+    // Own password and contact details only. Not role, and not email, which
+    // SSO uses to match a sign-in to an account.
+    static const std::set<std::string> self_service = {
+        password_key,           "personalInfo.name",
+        "personalInfo.contact", "personalInfo.address",
+        "personalInfo.city",    "personalInfo.state",
+        "personalInfo.country", "personalInfo.postalCode",
+        "personalInfo.photoBase64"};
+    for (const auto &[key, value] : set.items()) {
+      if (!self_service.count(key) || !value.is_string())
+        return build_forbidden();
+    }
+  }
+
+  if (set.contains(password_key)) {
+    if (!set[password_key].is_string())
+      return bad_request("Invalid password");
+    set["loginCredentials.passwordHash"] =
+        MongodbClient::hash_password(set[password_key].get<std::string>());
+    set.erase(password_key);
+  }
+
+  if (set.empty())
+    return bad_request("Nothing to update");
+
+  const json query = {{"loginCredentials.accountCode", accCode}};
+  const json doc = {{"$set", set}};
+
+  // The values may hold a password hash, so only the filter is logged.
+  ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l account update:%s\n"),
+             query.dump().c_str()));
   if (dbInst.update_collection("account", query.dump(), doc.dump()))
     return build_responseOK(json{{"status", "success"}}.dump());
 
