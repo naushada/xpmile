@@ -122,6 +122,15 @@ std::string make_put(const std::string &uri, const std::string &userId,
          "\r\n" + body;
 }
 
+void sign_in(MicroService &e, const std::string &role,
+             const std::string &accountCode) {
+  sso::AuthContext ctx;
+  ctx.valid = true;
+  ctx.role = role;
+  ctx.account_code = accountCode;
+  e.set_auth_context(ctx);
+}
+
 } // namespace
 
 // ── build_responseOK ─────────────────────────────────────────────────────────
@@ -461,6 +470,7 @@ TEST(AccountLoginTest, ResponseBody_ExcludesSensitiveFields)
 TEST(AccountCreateTest, HashesPasswordBeforeInsert)
 {
     MicroService e;
+    sign_in(e, "Admin", "boss");
     MockMongodbClient db;
     db.createDocumentResult = "fake-oid-123";
 
@@ -483,6 +493,7 @@ TEST(AccountCreateTest, HashesPasswordBeforeInsert)
 TEST(AccountCreateTest, NoPassword_StillWorks)
 {
     MicroService e;
+    sign_in(e, "Admin", "boss");
     MockMongodbClient db;
     db.createDocumentResult = "fake-oid-456";
 
@@ -499,6 +510,7 @@ TEST(AccountCreateTest, NoPassword_StillWorks)
 TEST(AccountCreateTest, EmptyPassword_StillWorks)
 {
     MicroService e;
+    sign_in(e, "Admin", "boss");
     MockMongodbClient db;
     db.createDocumentResult = "fake-oid-789";
 
@@ -517,6 +529,7 @@ TEST(AccountCreateTest, EmptyPassword_StillWorks)
 TEST(AccountCreateTest, EmptyBody_Returns200WithNoOp)
 {
     MicroService e;
+    sign_in(e, "Admin", "boss");
     MockMongodbClient db;
 
     std::string req = make_post("/api/v1/account/account", "");
@@ -533,6 +546,7 @@ TEST(AccountCreateTest, EmptyBody_Returns200WithNoOp)
 TEST(AccountUpdateTest, PasswordChange_Rehashes)
 {
     MicroService e;
+    sign_in(e, "Admin", "boss");
     MockMongodbClient db;
     db.updateCollectionResult = true;
 
@@ -544,7 +558,7 @@ TEST(AccountUpdateTest, PasswordChange_Rehashes)
     // Plain text password must NOT be in the $set document
     EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("\"newpass\""));
     // passwordHash must be present in the $set
-    EXPECT_NE(std::string::npos, db.lastUpdateDoc.find("\"passwordHash\""));
+    EXPECT_NE(std::string::npos, db.lastUpdateDoc.find("\"loginCredentials.passwordHash\""));
     EXPECT_NE(std::string::npos, db.lastUpdateDoc.find("$pbkdf2-sha256$"));
     // accountPassword must be removed
     EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("accountPassword"));
@@ -553,6 +567,7 @@ TEST(AccountUpdateTest, PasswordChange_Rehashes)
 TEST(AccountUpdateTest, NoPasswordChange_DoesNotTouchHash)
 {
     MicroService e;
+    sign_in(e, "Admin", "boss");
     MockMongodbClient db;
     db.updateCollectionResult = true;
 
@@ -563,6 +578,145 @@ TEST(AccountUpdateTest, NoPasswordChange_DoesNotTouchHash)
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("passwordHash"));
     EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("accountPassword"));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// ── who may manage accounts ──────────────────────────────────────────────────
+
+TEST(AccountAuthzTest, OnlyAdminCreates)
+{
+    for (const char *role : {"Customer", "Employee", ""}) {
+        MicroService e;
+        sign_in(e, role, "u1");
+        MockMongodbClient db;
+        std::string req = make_post("/api/v1/account/account",
+            "{\"personalInfo\":{\"role\":\"Admin\"}}");
+        EXPECT_NE(std::string::npos,
+                  e.handle_account_POST(req, db).find("403 Forbidden")) << role;
+        EXPECT_TRUE(db.lastCreateColl.empty()) << role;
+    }
+}
+
+TEST(AccountAuthzTest, ServiceKeyCreates)
+{
+    MicroService e;
+    e.set_service_caller(true);
+    MockMongodbClient db;
+    db.createDocumentResult = "abc";
+    std::string req = make_post("/api/v1/account/account", "{\"personalInfo\":{}}");
+    EXPECT_NE(std::string::npos, e.handle_account_POST(req, db).find("200 OK"));
+}
+
+TEST(AccountAuthzTest, NonAdminCannotChangeRoles)
+{
+    const char *bodies[] = {
+        "{\"personalInfo\":{\"role\":\"Admin\"}}",
+        "{\"personalInfo.role\":\"Admin\"}",
+        "{\"personalInfo\":\"x\"}",
+        "{\"personalInfo\":{\"name\":{\"role\":\"Admin\"}}}",
+        "{\"personalInfo\":{\"email\":\"boss@x.com\"}}",
+        "{\"loginCredentials\":{\"accountCode\":\"other\"}}",
+        "{\"loginCredentials\":{\"passwordHash\":\"x\"}}"};
+    for (const char *body : bodies) {
+        MicroService e;
+        sign_in(e, "Customer", "u1");
+        MockMongodbClient db;
+        db.updateCollectionResult = true;
+        std::string req = make_put("/api/v1/account/account", "u1", body);
+        EXPECT_NE(std::string::npos,
+                  e.handle_account_PUT(req, db).find("403 Forbidden")) << body;
+        EXPECT_TRUE(db.lastUpdateColl.empty()) << body;
+    }
+}
+
+TEST(AccountAuthzTest, NonAdminCannotChangeAnotherAccount)
+{
+    MicroService e;
+    sign_in(e, "Employee", "u1");
+    MockMongodbClient db;
+    std::string req = make_put("/api/v1/account/account", "u2",
+        "{\"loginCredentials\":{\"accountPassword\":\"x\"}}");
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("403 Forbidden"));
+    EXPECT_TRUE(db.lastUpdateColl.empty());
+}
+
+TEST(AccountAuthzTest, OwnPasswordChangeKeepsOtherLoginFields)
+{
+    MicroService e;
+    sign_in(e, "Customer", "u1");
+    MockMongodbClient db;
+    db.updateCollectionResult = true;
+    std::string req = make_put("/api/v1/account/account", "u1",
+        "{\"loginCredentials\":{\"accountPassword\":\"newpass\"}}");
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("200 OK"));
+    EXPECT_NE(std::string::npos,
+              db.lastUpdateDoc.find("\"loginCredentials.passwordHash\""));
+    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("\"loginCredentials\":"));
+}
+
+TEST(AccountAuthzTest, BlankPasswordLeavesHashAlone)
+{
+    MicroService e;
+    sign_in(e, "Admin", "boss");
+    MockMongodbClient db;
+    db.updateCollectionResult = true;
+    std::string req = make_put("/api/v1/account/account", "u1",
+        "{\"loginCredentials\":{\"accountCode\":\"u1\",\"accountPassword\":\"\"}}");
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("200 OK"));
+    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("passwordHash"));
+}
+
+TEST(AccountAuthzTest, UpdateWithoutUserIdChangesNothing)
+{
+    MicroService e;
+    sign_in(e, "Admin", "boss");
+    MockMongodbClient db;
+    db.updateCollectionResult = true;
+    std::string req = make_put("/api/v1/account/account", "",
+        "{\"personalInfo\":{\"role\":\"Admin\"}}");
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("400 Bad Request"));
+    EXPECT_TRUE(db.lastUpdateColl.empty());
+}
+
+TEST(AccountAuthzTest, OnlyAdminDeletes)
+{
+    MicroService e;
+    sign_in(e, "Employee", "u1");
+    MockMongodbClient db;
+    std::string req = "DELETE /api/v1/account/account?accountCode=u2 HTTP/1.1\r\n"
+                      "Host: test\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_DELETE(req, db).find("403 Forbidden"));
+}
+
+TEST(AccountAuthzTest, CustomerReadsOnlyOwnRecord)
+{
+    MicroService e;
+    sign_in(e, "Customer", "u1");
+    MockMongodbClient db;
+    db.getDocumentResult = "{}";
+    for (const char *query : {"", "?accountCode=u2"}) {
+        std::string req = std::string("GET /api/v1/account/account") + query +
+                          " HTTP/1.1\r\nHost: test\r\n\r\n";
+        EXPECT_NE(std::string::npos,
+                  e.handle_account_GET(req, db).find("403 Forbidden")) << query;
+    }
+    std::string own = "GET /api/v1/account/account?accountCode=u1 HTTP/1.1\r\n"
+                      "Host: test\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_account_GET(own, db).find("200 OK"));
+    EXPECT_NE(std::string::npos,
+              db.lastGetProjection.find("loginCredentials.passwordHash"));
+}
+
+TEST(InventoryUpdateTest, RefusesEmptyFilter)
+{
+    MicroService e;
+    MockMongodbClient db;
+    db.updateCollectionResult = true;
+    std::string req = "PUT /api/v1/inventory?qty=1 HTTP/1.1\r\nHost: test\r\n"
+                      "Content-Length: 0\r\n\r\n";
+    EXPECT_NE(std::string::npos,
+              e.handle_inventory_PUT(req, db).find("400 Bad Request"));
+    EXPECT_TRUE(db.lastUpdateColl.empty());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
