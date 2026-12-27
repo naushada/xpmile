@@ -14,7 +14,14 @@ the server.
     sudo /opt/xpmile/backup.sh           back up now (also nightly at 02:30)
     sudo /opt/xpmile/restore.sh <file>   replace the data from a backup
 
-Backups stay on this server. Copy them elsewhere.
+Without `BACKUP_URL` in `.env`, backups stay on this server and are lost with it.
+Set it up with [backup-server.md](backup-server.md).
+
+To restore from the off-server copy, list the snapshots and pick one from before
+the problem:
+
+    sudo sh -c '. /opt/xpmile/.env; RESTIC_REPOSITORY="$BACKUP_URL" RESTIC_PASSWORD="$BACKUP_PASSWORD" restic --no-cache snapshots'
+    sudo /opt/xpmile/restore.sh --remote <snapshot id>
 
 ## Move to another VPS
 1. New server: install Docker with the compose plugin, and python3.
