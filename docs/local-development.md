@@ -22,6 +22,19 @@ podman build -f docker/Dockerfile.test -t xpmile-test .
 podman run --rm xpmile-test
 ```
 
+The database tests (`offtarget-db`) need a throwaway MongoDB:
+
+```sh
+podman network create xpds
+podman run -d --name xpds-mongo --network xpds docker.io/library/mongo:7
+podman run --rm --network xpds \
+  -e XPMILE_TEST_MONGO_URI=mongodb://xpds-mongo:27017/datastore_test \
+  xpmile-test ./offtarget-db
+podman rm -f xpds-mongo && podman network rm xpds
+```
+
+Never point them at a database you care about: they delete records.
+
 To run a subset:
 
 ```sh

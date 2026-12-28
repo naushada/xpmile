@@ -13,6 +13,7 @@ include_directories(../modules/module/webservice/test)
 include_directories(../modules/module/http/inc)
 include_directories(../modules/module/http/test)
 include_directories(../modules/module/mongodb/inc)
+include_directories(../modules/module/datastore/inc)
 include_directories(../modules/module/email/inc)
 include_directories(../modules/module/email/test)
 include_directories(../modules/module/sso/inc)
@@ -121,7 +122,9 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/runcpull/test/registry_client_test.cc"
     "../modules/module/runcpull/test/pull_orchestrator_test.cc"
     "../modules/module/runcpull/test/cli_test.cc"
-    "../modules/module/mongodb/test/mongodbc_test.cc")
+    "../modules/module/mongodb/test/mongodbc_test.cc"
+    "../modules/module/mongodb/src/mongo_store.cpp"
+    "../modules/module/datastore/test/mongo_translation_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that
@@ -170,3 +173,12 @@ target_link_libraries(offtarget ${XMLSEC_LIBRARIES})
 
 add_test(offtarget_gtests offtarget)
 gtest_discover_tests(offtarget)
+
+# ── Database tests ────────────────────────────────────────────────────────────
+# Need a real MongoDB (XPMILE_TEST_MONGO_URI), so they are a separate binary.
+add_executable(offtarget-db
+    ../modules/module/mongodb/src/mongodbc.cpp
+    ../modules/module/mongodb/src/mongo_store.cpp
+    ../modules/module/datastore/test/datastore_suite_test.cc)
+target_link_libraries(offtarget-db
+    gtest_main gtest pthread bsoncxx mongocxx ACE ssl crypto)
