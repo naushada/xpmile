@@ -1,4 +1,6 @@
 #include "wsdbagent.hpp"
+#include "mongo_store.hpp"
+#include "wire.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -450,6 +452,13 @@ std::vector<std::uint8_t> WsDbAgent::dispatch(const dbproto::DbRequest &req)
       // bytes in rsp.data and the resolved kid in rsp.sval.
       agent::sign_jwt_on_prem(*m_db, req, rsp);
       break;
+
+    case DbOp::STORE: {
+      ds::MongoStore store(*m_db);
+      rsp.data = ds::wire::serve(store, req.doc);
+      rsp.ok   = true; // the outcome is inside the reply
+      break;
+    }
 
     default:
       rsp.errmsg = "unknown op";

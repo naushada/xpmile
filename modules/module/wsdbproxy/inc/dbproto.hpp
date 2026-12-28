@@ -27,6 +27,9 @@ enum class DbOp : std::int32_t {
                                ///<           doc=to_sign bytes ("hdr.payload").
                                ///< Response: ok, sval=kid_used, data=signature bytes.
                                ///< See docs/design/inhouse-idp/inhouse-idp-design.md §2.
+  STORE                 = 14,  ///< One ds::IDataStore operation.
+                               ///< Request:  doc = ds::wire request.
+                               ///< Response: ok, data = ds::wire reply.
 };
 
 namespace dbproto {

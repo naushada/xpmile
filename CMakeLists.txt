@@ -42,6 +42,7 @@ file(GLOB MODULE_INHOUSEIDP_SOURCES "modules/module/inhouseidp/src/*.cpp")
 file(GLOB MODULE_WHATSAPP_SOURCES   "modules/module/whatsapp/src/*.cpp")
 file(GLOB MODULE_WSDBPROXY_SOURCES  "modules/module/wsdbproxy/src/*.cpp")
 file(GLOB MODULE_SECURITY_SOURCES  "modules/module/security/src/*.cpp")
+file(GLOB MODULE_DATASTORE_SOURCES "modules/module/datastore/src/*.cpp")
 
 add_executable(uniservice
     ${MODULE_WEBSERVICE_SOURCES}
@@ -52,6 +53,7 @@ add_executable(uniservice
     ${MODULE_WHATSAPP_SOURCES}
     ${MODULE_WSDBPROXY_SOURCES}
     ${MODULE_SECURITY_SOURCES}
+    ${MODULE_DATASTORE_SOURCES}
 )
 target_link_libraries(uniservice pthread)
 target_link_libraries(uniservice ACE)
@@ -71,6 +73,7 @@ add_executable(wsdbagent
     modules/module/wsdbproxy/src/dbproto.cpp
     modules/module/wsdbproxy/src/wsframe.cpp
     modules/module/security/src/innertls.cpp
+    ${MODULE_DATASTORE_SOURCES}
 )
 target_link_libraries(wsdbagent pthread)
 target_link_libraries(wsdbagent ACE)

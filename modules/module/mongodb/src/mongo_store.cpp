@@ -7,6 +7,7 @@
 #include <bsoncxx/builder/basic/kvp.hpp>
 #include <bsoncxx/decimal128.hpp>
 #include <bsoncxx/oid.hpp>
+#include <bsoncxx/validate.hpp>
 #include <mongocxx/exception/operation_exception.hpp>
 
 namespace ds {
@@ -356,6 +357,22 @@ template <typename T> Result<T> invalid(const char *why) {
 }
 
 } // namespace
+
+std::vector<std::uint8_t> mongo_encode(const Document &d) {
+  const auto doc = to_bson(d);
+  const auto view = doc.view();
+  return {view.data(), view.data() + view.length()};
+}
+
+Document mongo_decode(const std::vector<std::uint8_t> &bytes) {
+  // The smallest document is 5 bytes. libbson aborts the process on no data.
+  if (bytes.size() < 5)
+    throw std::runtime_error("not a BSON document");
+  const auto view = bsoncxx::validate(bytes.data(), bytes.size());
+  if (!view)
+    throw std::runtime_error("not a BSON document");
+  return from_bson_document(*view);
+}
 
 std::optional<bsoncxx::document::value> mongo_filter(const Filter &f) {
   try {
