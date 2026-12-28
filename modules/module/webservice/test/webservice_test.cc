@@ -7,6 +7,7 @@
 // MockMongodbClient — test double for IMongodbClient
 // ═══════════════════════════════════════════════════════════════════════════════
 
+#include "../../datastore/test/json_doc.hpp"
 #include "../../datastore/test/memory_store.hpp"
 
 namespace {
@@ -131,6 +132,18 @@ void sign_in(MicroService &e, const std::string &role,
   ctx.role = role;
   ctx.account_code = accountCode;
   e.set_auth_context(ctx);
+}
+
+// An account as it sits in xpmile.account.
+void add_account(ds::test::MemoryStore &store, const std::string &json,
+                 const std::string &collection = "xpmile.account") {
+  store.at(collection).push_back(ds::test::from_json(nlohmann::json::parse(json)));
+}
+
+std::string stored_accounts(ds::test::MemoryStore &store) {
+  std::string out;
+  for (const auto &d : store.at("xpmile.account")) out += ds::test::to_json(d).dump();
+  return out;
 }
 
 } // namespace
@@ -345,16 +358,15 @@ TEST(MicroService, HandleOptions_200OK)
 TEST(AccountLoginTest, ValidCredentials_Returns200WithAccountData)
 {
     MicroService e;
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
     std::string hash = MongodbClient::hash_password("secret");
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\"},"
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\"},"
         "\"passwordHash\":\"" + hash + "\","
-        "\"personalInfo\":{\"role\":\"Admin\",\"name\":\"Test\"}}";
+        "\"personalInfo\":{\"role\":\"Admin\",\"name\":\"Test\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"secret\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     EXPECT_NE(std::string::npos, rsp.find("\"personalInfo\""));
@@ -364,14 +376,13 @@ TEST(AccountLoginTest, ValidCredentials_Returns200WithAccountData)
 TEST(AccountLoginTest, WrongPassword_Returns401)
 {
     MicroService e;
-    MockMongodbClient db;
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\"},"
-        "\"passwordHash\":\"" + MongodbClient::hash_password("secret") + "\"}";
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\"},"
+        "\"passwordHash\":\"" + MongodbClient::hash_password("secret") + "\"}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"wrongpassword\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 401 Unauthorized"));
 }
@@ -379,12 +390,11 @@ TEST(AccountLoginTest, WrongPassword_Returns401)
 TEST(AccountLoginTest, UnknownUser_Returns401)
 {
     MicroService e;
-    MockMongodbClient db;
-    db.getDocumentResult = "";
-
+    ds::test::MemoryStore store;
+    
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"nobody\",\"password\":\"anything\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 401 Unauthorized"));
 }
@@ -392,11 +402,11 @@ TEST(AccountLoginTest, UnknownUser_Returns401)
 TEST(AccountLoginTest, MissingUserId_Returns400)
 {
     MicroService e;
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"password\":\"secret\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 400 Bad Request"));
 }
@@ -404,11 +414,11 @@ TEST(AccountLoginTest, MissingUserId_Returns400)
 TEST(AccountLoginTest, MissingPassword_Returns400)
 {
     MicroService e;
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 400 Bad Request"));
 }
@@ -416,10 +426,10 @@ TEST(AccountLoginTest, MissingPassword_Returns400)
 TEST(AccountLoginTest, EmptyBody_Returns400)
 {
     MicroService e;
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/login", "");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 400 Bad Request"));
 }
@@ -427,16 +437,15 @@ TEST(AccountLoginTest, EmptyBody_Returns400)
 TEST(AccountLoginTest, LegacyPlainTextPassword_Rejected_AfterMigration)
 {
     MicroService e;
-    MockMongodbClient db;
-    db.getDocumentResult =
-        "{\"loginCredentials\":{"
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{"
         "\"accountCode\":\"admin\","
         "\"accountPassword\":\"secret\""
-        "},\"personalInfo\":{\"role\":\"Admin\"}}";
+        "},\"personalInfo\":{\"role\":\"Admin\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"secret\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 401 Unauthorized"));
 }
@@ -444,17 +453,16 @@ TEST(AccountLoginTest, LegacyPlainTextPassword_Rejected_AfterMigration)
 TEST(AccountLoginTest, ResponseBody_ExcludesSensitiveFields)
 {
     MicroService e;
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
     std::string hash = MongodbClient::hash_password("secret");
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\","
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\","
         "\"accountPassword\":\"secret\"},"
         "\"passwordHash\":\"" + hash + "\","
-        "\"personalInfo\":{\"role\":\"Admin\",\"name\":\"Test\"}}";
+        "\"personalInfo\":{\"role\":\"Admin\",\"name\":\"Test\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"secret\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     // Sensitive fields must NOT appear in the response body
@@ -473,69 +481,66 @@ TEST(AccountCreateTest, HashesPasswordBeforeInsert)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.createDocumentResult = "fake-oid-123";
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/account",
         "{\"loginCredentials\":{\"accountCode\":\"newuser\","
         "\"accountPassword\":\"secret\"},"
         "\"personalInfo\":{\"role\":\"User\"}}");
-    std::string rsp = e.handle_account_POST(req, db);
+    std::string rsp = e.handle_account_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     // Plain text password must NOT be in the stored document
-    EXPECT_EQ(std::string::npos, db.lastCreateDoc.find("\"secret\""));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("\"secret\""));
     // passwordHash must be present with modular-crypt format
-    EXPECT_NE(std::string::npos, db.lastCreateDoc.find("\"passwordHash\""));
-    EXPECT_NE(std::string::npos, db.lastCreateDoc.find("$pbkdf2-sha256$"));
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("\"passwordHash\""));
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("$pbkdf2-sha256$"));
     // accountPassword must be removed
-    EXPECT_EQ(std::string::npos, db.lastCreateDoc.find("accountPassword"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("accountPassword"));
 }
 
 TEST(AccountCreateTest, NoPassword_StillWorks)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.createDocumentResult = "fake-oid-456";
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/account",
         "{\"loginCredentials\":{\"accountCode\":\"nopassuser\"},"
         "\"personalInfo\":{\"role\":\"User\"}}");
-    std::string rsp = e.handle_account_POST(req, db);
+    std::string rsp = e.handle_account_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
-    EXPECT_EQ(std::string::npos, db.lastCreateDoc.find("passwordHash"));
-    EXPECT_EQ(std::string::npos, db.lastCreateDoc.find("accountPassword"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("passwordHash"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("accountPassword"));
 }
 
 TEST(AccountCreateTest, EmptyPassword_StillWorks)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.createDocumentResult = "fake-oid-789";
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/account",
         "{\"loginCredentials\":{\"accountCode\":\"emptypass\","
         "\"accountPassword\":\"\"},"
         "\"personalInfo\":{\"role\":\"User\"}}");
-    std::string rsp = e.handle_account_POST(req, db);
+    std::string rsp = e.handle_account_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     // Empty password is still a password — should get hashed
-    EXPECT_NE(std::string::npos, db.lastCreateDoc.find("\"passwordHash\""));
-    EXPECT_EQ(std::string::npos, db.lastCreateDoc.find("accountPassword"));
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("\"passwordHash\""));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("accountPassword"));
 }
 
 TEST(AccountCreateTest, EmptyBody_Returns200WithNoOp)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
 
     std::string req = make_post("/api/v1/account/account", "");
-    std::string rsp = e.handle_account_POST(req, db);
+    std::string rsp = e.handle_account_POST(req, store);
 
     // Empty body falls through, returns empty string (no-op)
     EXPECT_EQ(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
@@ -549,37 +554,37 @@ TEST(AccountUpdateTest, PasswordChange_Rehashes)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.updateCollectionResult = true;
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\"}}");
 
     std::string req = make_put("/api/v1/account/account", "admin",
         "{\"loginCredentials\":{\"accountPassword\":\"newpass\"}}");
-    std::string rsp = e.handle_account_PUT(req, db);
+    std::string rsp = e.handle_account_PUT(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     // Plain text password must NOT be in the $set document
-    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("\"newpass\""));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("\"newpass\""));
     // passwordHash must be present in the $set
-    EXPECT_NE(std::string::npos, db.lastUpdateDoc.find("\"loginCredentials.passwordHash\""));
-    EXPECT_NE(std::string::npos, db.lastUpdateDoc.find("$pbkdf2-sha256$"));
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("\"passwordHash\""));
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("$pbkdf2-sha256$"));
     // accountPassword must be removed
-    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("accountPassword"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("accountPassword"));
 }
 
 TEST(AccountUpdateTest, NoPasswordChange_DoesNotTouchHash)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.updateCollectionResult = true;
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\"}}");
 
     std::string req = make_put("/api/v1/account/account", "admin",
         "{\"personalInfo\":{\"name\":\"New Name\"}}");
-    std::string rsp = e.handle_account_PUT(req, db);
+    std::string rsp = e.handle_account_PUT(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
-    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("passwordHash"));
-    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("accountPassword"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("passwordHash"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("accountPassword"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -590,12 +595,12 @@ TEST(AccountAuthzTest, OnlyAdminCreates)
     for (const char *role : {"Customer", "Employee", ""}) {
         MicroService e;
         sign_in(e, role, "u1");
-        MockMongodbClient db;
+        ds::test::MemoryStore store;
         std::string req = make_post("/api/v1/account/account",
             "{\"personalInfo\":{\"role\":\"Admin\"}}");
         EXPECT_NE(std::string::npos,
-                  e.handle_account_POST(req, db).find("403 Forbidden")) << role;
-        EXPECT_TRUE(db.lastCreateColl.empty()) << role;
+                  e.handle_account_POST(req, store).find("403 Forbidden")) << role;
+        EXPECT_EQ(store.inserts, 0) << role;
     }
 }
 
@@ -603,10 +608,9 @@ TEST(AccountAuthzTest, ServiceKeyCreates)
 {
     MicroService e;
     e.set_service_caller(true);
-    MockMongodbClient db;
-    db.createDocumentResult = "abc";
+    ds::test::MemoryStore store;
     std::string req = make_post("/api/v1/account/account", "{\"personalInfo\":{}}");
-    EXPECT_NE(std::string::npos, e.handle_account_POST(req, db).find("200 OK"));
+    EXPECT_NE(std::string::npos, e.handle_account_POST(req, store).find("200 OK"));
 }
 
 TEST(AccountAuthzTest, NonAdminCannotChangeRoles)
@@ -622,12 +626,11 @@ TEST(AccountAuthzTest, NonAdminCannotChangeRoles)
     for (const char *body : bodies) {
         MicroService e;
         sign_in(e, "Customer", "u1");
-        MockMongodbClient db;
-        db.updateCollectionResult = true;
+        ds::test::MemoryStore store;
         std::string req = make_put("/api/v1/account/account", "u1", body);
         EXPECT_NE(std::string::npos,
-                  e.handle_account_PUT(req, db).find("403 Forbidden")) << body;
-        EXPECT_TRUE(db.lastUpdateColl.empty()) << body;
+                  e.handle_account_PUT(req, store).find("403 Forbidden")) << body;
+        EXPECT_EQ(store.updates, 0) << body;
     }
 }
 
@@ -635,49 +638,48 @@ TEST(AccountAuthzTest, NonAdminCannotChangeAnotherAccount)
 {
     MicroService e;
     sign_in(e, "Employee", "u1");
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
     std::string req = make_put("/api/v1/account/account", "u2",
         "{\"loginCredentials\":{\"accountPassword\":\"x\"}}");
-    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("403 Forbidden"));
-    EXPECT_TRUE(db.lastUpdateColl.empty());
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, store).find("403 Forbidden"));
+    EXPECT_EQ(store.updates, 0);
 }
 
 TEST(AccountAuthzTest, OwnPasswordChangeKeepsOtherLoginFields)
 {
     MicroService e;
     sign_in(e, "Customer", "u1");
-    MockMongodbClient db;
-    db.updateCollectionResult = true;
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"u1\"}}");
     std::string req = make_put("/api/v1/account/account", "u1",
         "{\"loginCredentials\":{\"accountPassword\":\"newpass\"}}");
-    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("200 OK"));
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, store).find("200 OK"));
     EXPECT_NE(std::string::npos,
-              db.lastUpdateDoc.find("\"loginCredentials.passwordHash\""));
-    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("\"loginCredentials\":"));
+              stored_accounts(store).find("\"passwordHash\""));
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("\"accountCode\":\"u1\""));
 }
 
 TEST(AccountAuthzTest, BlankPasswordLeavesHashAlone)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.updateCollectionResult = true;
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"u1\"}}");
     std::string req = make_put("/api/v1/account/account", "u1",
         "{\"loginCredentials\":{\"accountCode\":\"u1\",\"accountPassword\":\"\"}}");
-    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("200 OK"));
-    EXPECT_EQ(std::string::npos, db.lastUpdateDoc.find("passwordHash"));
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, store).find("200 OK"));
+    EXPECT_EQ(std::string::npos, stored_accounts(store).find("passwordHash"));
 }
 
 TEST(AccountAuthzTest, UpdateWithoutUserIdChangesNothing)
 {
     MicroService e;
     sign_in(e, "Admin", "boss");
-    MockMongodbClient db;
-    db.updateCollectionResult = true;
+    ds::test::MemoryStore store;
     std::string req = make_put("/api/v1/account/account", "",
         "{\"personalInfo\":{\"role\":\"Admin\"}}");
-    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, db).find("400 Bad Request"));
-    EXPECT_TRUE(db.lastUpdateColl.empty());
+    EXPECT_NE(std::string::npos, e.handle_account_PUT(req, store).find("400 Bad Request"));
+    EXPECT_EQ(store.updates, 0);
 }
 
 TEST(AccountAuthzTest, OnlyAdminDeletes)
@@ -690,23 +692,40 @@ TEST(AccountAuthzTest, OnlyAdminDeletes)
     EXPECT_NE(std::string::npos, e.handle_DELETE(req, db).find("403 Forbidden"));
 }
 
+TEST(AccountAuthzTest, AdminDeletesThatAccountOnly)
+{
+    MicroService e;
+    sign_in(e, "Admin", "boss");
+    MockMongodbClient db;
+    ds::test::MemoryStore store;
+    e.set_data_store(store);
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"u1\"}}");
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"u2\"}}");
+    std::string req = "DELETE /api/v1/account/account?accountCode=u2 HTTP/1.1\r\n"
+                      "Host: test\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_DELETE(req, db).find("200 OK"));
+    ASSERT_EQ(store.at("xpmile.account").size(), 1u);
+    EXPECT_NE(std::string::npos, stored_accounts(store).find("u1"));
+}
+
 TEST(AccountAuthzTest, CustomerReadsOnlyOwnRecord)
 {
     MicroService e;
     sign_in(e, "Customer", "u1");
-    MockMongodbClient db;
-    db.getDocumentResult = "{}";
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"u1\"}}");
     for (const char *query : {"", "?accountCode=u2"}) {
         std::string req = std::string("GET /api/v1/account/account") + query +
                           " HTTP/1.1\r\nHost: test\r\n\r\n";
         EXPECT_NE(std::string::npos,
-                  e.handle_account_GET(req, db).find("403 Forbidden")) << query;
+                  e.handle_account_GET(req, store).find("403 Forbidden")) << query;
     }
     std::string own = "GET /api/v1/account/account?accountCode=u1 HTTP/1.1\r\n"
                       "Host: test\r\n\r\n";
-    EXPECT_NE(std::string::npos, e.handle_account_GET(own, db).find("200 OK"));
-    EXPECT_NE(std::string::npos,
-              db.lastGetProjection.find("loginCredentials.passwordHash"));
+    EXPECT_NE(std::string::npos, e.handle_account_GET(own, store).find("200 OK"));
+    EXPECT_EQ(1, std::count(store.last_fields.exclude.begin(),
+                            store.last_fields.exclude.end(),
+                            "loginCredentials.passwordHash"));
 }
 
 TEST(InventoryUpdateTest, RefusesEmptyFilter)
@@ -851,15 +870,14 @@ TEST(MigrationTest, MigrationFlag_RecognisedByCliParser)
 TEST(AccountLoginTest, PlainTextFallback_Removed_Returns401)
 {
     MicroService e;
-    MockMongodbClient db;
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\","
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\","
         "\"accountPassword\":\"secret\"},"
-        "\"personalInfo\":{\"role\":\"Admin\"}}";
+        "\"personalInfo\":{\"role\":\"Admin\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"secret\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     // Plain-text fallback is removed — even correct password must fail
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 401 Unauthorized"));
@@ -869,15 +887,14 @@ TEST(AccountLoginTest, PlainTextFallback_Removed_Returns401)
 TEST(AccountLoginTest, MissingPasswordHash_Returns401)
 {
     MicroService e;
-    MockMongodbClient db;
+    ds::test::MemoryStore store;
     // Account exists but has no passwordHash and no accountPassword
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"olduser\"},"
-        "\"personalInfo\":{\"role\":\"User\"}}";
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"olduser\"},"
+        "\"personalInfo\":{\"role\":\"User\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"olduser\",\"password\":\"anything\"}");
-    std::string rsp = e.handle_account_login_POST(req, db);
+    std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 401 Unauthorized"));
 }
@@ -1035,19 +1052,17 @@ TEST(SessionMiddlewareTest, InvalidCookie_LeavesAuthContextEmpty)
 TEST(AccountLoginSessionTest, ValidLogin_CreatesSession_SetsCookie)
 {
     MicroService e;
-    MockMongodbClient db;
     ds::test::MemoryStore store;
     e.set_data_store(store);
     const std::string hash = MongodbClient::hash_password("secret");
     // passwordHash inside loginCredentials — the schema handle_account_login_POST
     // actually reads.
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
-        hash + "\"},\"personalInfo\":{\"role\":\"Admin\"}}";
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
+        hash + "\"},\"personalInfo\":{\"role\":\"Admin\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"secret\"}");
-    const std::string rsp = e.handle_account_login_POST(req, db);
+    const std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     EXPECT_NE(std::string::npos, rsp.find("Set-Cookie: xpmile_session="));
@@ -1060,16 +1075,14 @@ TEST(AccountLoginSessionTest, ValidLogin_CreatesSession_SetsCookie)
 TEST(AccountLoginSessionTest, SessionNotStored_Is500_NoCookie)
 {
     MicroService e;
-    MockMongodbClient db;
     ds::test::MemoryStore store;
-    store.down = true;
+    store.down_for = "xpmile.sessions";
     e.set_data_store(store);
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
-        MongodbClient::hash_password("secret") + "\"}}";
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
+        MongodbClient::hash_password("secret") + "\"}}");
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"secret\"}");
-    const std::string rsp = e.handle_account_login_POST(req, db);
+    const std::string rsp = e.handle_account_login_POST(req, store);
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 500"));
     EXPECT_EQ(std::string::npos, rsp.find("Set-Cookie"));
 }
@@ -1077,16 +1090,51 @@ TEST(AccountLoginSessionTest, SessionNotStored_Is500_NoCookie)
 TEST(AccountLoginSessionTest, FailedLogin_NoSession_NoCookie)
 {
     MicroService e;
-    MockMongodbClient db;
-    db.getDocumentResult =
-        "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
-        MongodbClient::hash_password("secret") + "\"}}";
+    ds::test::MemoryStore store;
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
+        MongodbClient::hash_password("secret") + "\"}}");
 
     std::string req = make_post("/api/v1/account/login",
                                 "{\"userId\":\"admin\",\"password\":\"wrongpassword\"}");
-    const std::string rsp = e.handle_account_login_POST(req, db);
+    const std::string rsp = e.handle_account_login_POST(req, store);
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 401 Unauthorized"));
     EXPECT_EQ(std::string::npos, rsp.find("Set-Cookie"));
-    EXPECT_TRUE(db.lastCreateColl.empty());  // no session document written
+    EXPECT_EQ(store.inserts, 0);  // no session document written
+}
+
+// ── accounts when the database misbehaves ────────────────────────────────────
+
+TEST(AccountStoreTest, DatabaseDownIs500_NotARefusal)
+{
+    MicroService e;
+    sign_in(e, "Admin", "boss");
+    ds::test::MemoryStore store;
+    store.down = true;
+    std::string login = make_post("/api/v1/account/login",
+                                  "{\"userId\":\"a\",\"password\":\"b\"}");
+    std::string create = make_post("/api/v1/account/account", "{\"personalInfo\":{}}");
+    std::string update = make_put("/api/v1/account/account", "u1",
+                                  "{\"personalInfo\":{\"name\":\"N\"}}");
+    std::string one = "GET /api/v1/account/account?accountCode=u1 HTTP/1.1\r\n\r\n";
+    std::string all = "GET /api/v1/account/account HTTP/1.1\r\n\r\n";
+    for (const std::string &rsp :
+         {e.handle_account_login_POST(login, store),
+          e.handle_account_POST(create, store), e.handle_account_PUT(update, store),
+          e.handle_account_GET(one, store), e.handle_account_GET(all, store)})
+        EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 500")) << rsp;
+}
+
+TEST(AccountStoreTest, HashMovedToIdpDatabase_StillLogsIn)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    e.set_data_store(store);
+    add_account(store, "{\"loginCredentials\":{\"accountCode\":\"m\"}}");
+    add_account(store, "{\"accountCode\":\"m\",\"passwordHash\":\"" +
+                       MongodbClient::hash_password("pw") + "\"}", "idp.account");
+    std::string req = make_post("/api/v1/account/login",
+                                "{\"userId\":\"m\",\"password\":\"pw\"}");
+    EXPECT_NE(std::string::npos,
+              e.handle_account_login_POST(req, store).find("200 OK"));
 }

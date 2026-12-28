@@ -190,15 +190,15 @@ public:
   std::string handle_OPTIONS(std::string &in);
   std::string handle_GET(std::string &in, IMongodbClient &dbInst);
   std::string handle_shipment_GET(std::string &in, IMongodbClient &dbInst);
-  std::string handle_account_GET(std::string &in, IMongodbClient &dbInst);
+  std::string handle_account_GET(std::string &in, ds::IDataStore &store);
   std::string handle_inventory_GET(std::string &in, IMongodbClient &dbInst);
   std::string handle_email_GET(std::string &in, IMongodbClient &dbInst);
   std::string handle_document_GET(std::string &in, IMongodbClient &dbInst);
   std::string handle_config_GET(std::string &in, IMongodbClient &dbInst);
   std::string handle_POST(std::string &in, IMongodbClient &dbInst);
   std::string handle_shipment_POST(std::string &in, IMongodbClient &dbInst);
-  std::string handle_account_POST(std::string &in, IMongodbClient &dbInst);
-  std::string handle_account_login_POST(std::string &in, IMongodbClient &dbInst);
+  std::string handle_account_POST(std::string &in, ds::IDataStore &store);
+  std::string handle_account_login_POST(std::string &in, ds::IDataStore &store);
   std::string handle_inventory_POST(std::string &in, IMongodbClient &dbInst);
   std::string handle_email_POST(std::string &in, IMongodbClient &dbInst);
   std::string handle_document_POST(std::string &in, IMongodbClient &dbInst);
@@ -206,7 +206,7 @@ public:
   std::string handle_PUT(std::string &in, IMongodbClient &dbInst);
   std::string handle_shipment_PUT(std::string &in, IMongodbClient &dbInst);
   std::string handle_inventory_PUT(std::string &in, IMongodbClient &dbInst);
-  std::string handle_account_PUT(std::string &in, IMongodbClient &dbInst);
+  std::string handle_account_PUT(std::string &in, ds::IDataStore &store);
   std::string handle_DELETE(std::string &in, IMongodbClient &dbInst);
 
   /**
@@ -241,6 +241,9 @@ public:
   void set_data_store(ds::IDataStore &store) { m_testStore = &store; }
   /// The server's store, or the test's; null when there is neither.
   ds::IDataStore *data_store();
+  std::string database_error(); ///< 500
+  /// The account's AWB prefix, or "AWB".
+  std::string awb_prefix(const std::string &accountCode);
   ///@}
 
   /** @name HTTP response builders */
