@@ -1,3 +1,4 @@
+#include "datastore.hpp"
 #include "sso_endpoints.hpp"
 
 #include "json.hpp"
@@ -52,6 +53,8 @@ SsoHttpResult sso_begin_login(IIdentityProvider *provider,
     return r;
   }
   const AuthnRequest req = provider->begin_login(return_to);
+  if (req.redirect_url.empty())
+    return redirect_to("/login?error=login_failed");
   return redirect_to(req.redirect_url);
 }
 
@@ -59,7 +62,7 @@ SsoHttpResult sso_complete_callback(IIdentityProvider *provider,
                                     const ProviderConfig *config,
                                     const std::string &code,
                                     const std::string &state,
-                                    IMongodbClient &db, SessionManager &sm) {
+                                    ds::IDataStore &db, SessionManager &sm) {
   if (provider == nullptr || config == nullptr)
     return redirect_to("/login?error=unknown_provider");
 

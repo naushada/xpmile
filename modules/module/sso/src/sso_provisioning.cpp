@@ -2,8 +2,8 @@
 
 #include <cctype>
 
-#include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_util.hpp"
 
 namespace sso {
@@ -16,16 +16,18 @@ std::string to_lower(std::string s) {
   return s;
 }
 
-std::string account_code_of(const nlohmann::json &acc) {
-  if (acc.contains("loginCredentials") && acc["loginCredentials"].is_object())
-    return acc["loginCredentials"].value("accountCode", std::string{});
-  return {};
-}
+const ds::Collection kAccounts{"xpmile", "account"};
 
-std::string role_of(const nlohmann::json &acc) {
-  if (acc.contains("personalInfo") && acc["personalInfo"].is_object())
-    return acc["personalInfo"].value("role", std::string{});
-  return {};
+// Only what a login needs: never the password fields.
+const ds::Fields kAccountFields{
+    {"loginCredentials.accountCode", "personalInfo.role"}, {}};
+
+ResolvedAccount matched(const ds::Document &acc) {
+  ResolvedAccount out;
+  out.ok           = true;
+  out.account_code = text(acc, "loginCredentials.accountCode");
+  out.role         = text(acc, "personalInfo.role");  // never overridden
+  return out;
 }
 
 // An empty allow-list means the provider imposes no domain restriction.
@@ -56,21 +58,26 @@ std::string jit_role(const ProviderConfig &p, const IdentityClaims &claims) {
   return role;
 }
 
-ResolvedAccount jit_create(IMongodbClient &db, const ProviderConfig &provider,
+ResolvedAccount jit_create(ds::IDataStore &db, const ProviderConfig &provider,
                            const IdentityClaims &claims) {
   const std::string code = "sso-" + random_token(12);
   const std::string role = jit_role(provider, claims);
 
   // No passwordHash — a JIT account is SSO-only until a password is set.
-  nlohmann::json acc;
-  acc["loginCredentials"]["accountCode"] = code;
-  acc["personalInfo"]["email"]           = claims.email;
-  acc["personalInfo"]["name"]            = claims.display_name;
-  acc["personalInfo"]["role"]            = role;
-  acc["ssoIdentities"] = nlohmann::json::array(
-      {{{"provider", provider.id}, {"subject", claims.subject}}});
+  const ds::Document acc{
+      {"loginCredentials", ds::Document{{"accountCode", code}}},
+      {"personalInfo", ds::Document{{"email", claims.email},
+                                    {"name", claims.display_name},
+                                    {"role", role}}},
+      {"ssoIdentities",
+       ds::Array{ds::Document{{"provider", provider.id},
+                              {"subject", claims.subject}}}}};
 
-  db.create_document(db.get_database(), "account", acc.dump());
+  if (!db.insert_one(kAccounts, acc).ok()) {
+    ResolvedAccount failed;
+    failed.error = "account could not be created";
+    return failed;
+  }
 
   ResolvedAccount out;
   out.ok           = true;
@@ -81,26 +88,25 @@ ResolvedAccount jit_create(IMongodbClient &db, const ProviderConfig &provider,
 
 } // namespace
 
-ResolvedAccount resolve_account(IMongodbClient &db,
+ResolvedAccount resolve_account(ds::IDataStore &db,
                                 const ProviderConfig &provider,
                                 const IdentityClaims &claims) {
   ResolvedAccount out;
 
   // 1. Match by SSO subject — an account already linked to provider+subject.
+  // A failed lookup stops here: carrying on could create a second account.
   {
-    nlohmann::json q;
-    q["ssoIdentities"]["$elemMatch"]["provider"] = provider.id;
-    q["ssoIdentities"]["$elemMatch"]["subject"]  = claims.subject;
-    const std::string rec = db.get_document("account", q.dump(), "{}");
-    if (!rec.empty()) {
-      nlohmann::json acc =
-          nlohmann::json::parse(rec, nullptr, /*allow_exceptions=*/false);
-      if (!acc.is_discarded() && acc.is_object()) {
-        out.ok           = true;
-        out.account_code = account_code_of(acc);
-        out.role         = role_of(acc);  // existing role kept, never overridden
-        return out;
-      }
+    const auto found = db.find_one(
+        kAccounts,
+        ds::Filter{}.element("ssoIdentities",
+                             ds::Filter{}
+                                 .equals("provider", provider.id)
+                                 .equals("subject", claims.subject)),
+        kAccountFields);
+    if (found.ok()) return matched(found.value);
+    if (found.status != ds::Status::NotFound) {
+      out.error = "account lookup failed";
+      return out;
     }
   }
 
@@ -113,28 +119,24 @@ ResolvedAccount resolve_account(IMongodbClient &db,
 
   // 2. Match by verified email — only when the IdP asserts email_verified.
   if (claims.email_verified && !claims.email.empty()) {
-    nlohmann::json q;
-    q["personalInfo.email"] = to_lower(claims.email);
-    const std::string rec = db.get_document("account", q.dump(), "{}");
-    if (!rec.empty()) {
-      nlohmann::json acc =
-          nlohmann::json::parse(rec, nullptr, /*allow_exceptions=*/false);
-      if (!acc.is_discarded() && acc.is_object()) {
-        const std::string code = account_code_of(acc);
-
-        // Link the SSO identity so a later login matches by subject.
-        nlohmann::json filter;
-        filter["loginCredentials.accountCode"] = code;
-        nlohmann::json upd;
-        upd["$push"]["ssoIdentities"] = {{"provider", provider.id},
-                                         {"subject", claims.subject}};
-        db.update_collection("account", filter.dump(), upd.dump());
-
-        out.ok           = true;
-        out.account_code = code;
-        out.role         = role_of(acc);
-        return out;
-      }
+    const auto found = db.find_one(
+        kAccounts,
+        ds::Filter{}.equals("personalInfo.email", to_lower(claims.email)),
+        kAccountFields);
+    if (found.ok()) {
+      const ResolvedAccount acc = matched(found.value);
+      // Link the SSO identity so a later login matches by subject.
+      db.update(
+          kAccounts,
+          ds::Filter{}.equals("loginCredentials.accountCode", acc.account_code),
+          ds::Change{}.append("ssoIdentities",
+                              ds::Document{{"provider", provider.id},
+                                           {"subject", claims.subject}}));
+      return acc;
+    }
+    if (found.status != ds::Status::NotFound) {
+      out.error = "account lookup failed";
+      return out;
     }
   }
 

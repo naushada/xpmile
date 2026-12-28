@@ -20,6 +20,9 @@ std::vector<std::uint8_t> mongo_encode(const Document &d);
 /// Throws if the bytes are not one valid BSON document.
 Document mongo_decode(const std::vector<std::uint8_t> &bytes);
 
+/// A document as relaxed JSON, for code that parses configuration text.
+std::string mongo_json(const Document &d);
+
 /// IDataStore on MongoDB, over MongodbClient's connection pool.
 class MongoStore : public IDataStore {
 public:

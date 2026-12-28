@@ -3,8 +3,9 @@
 
 /**
  * @file memory_store.hpp
- * @brief In-memory IDataStore for unit tests: equality filters and `set` only.
- *        Anything else is Invalid, so a test cannot pass by accident.
+ * @brief In-memory IDataStore for unit tests: equality and element filters on
+ *        dotted paths, `set` and `append`, claim_once. Nothing else matches,
+ *        so a test cannot pass by accident.
  */
 
 #include "datastore.hpp"
@@ -35,8 +36,11 @@ public:
   Result<std::string> insert_one(const Collection &c, const Document &d) override {
     ++inserts;
     if (down) return {Status::Unavailable, {}, "down"};
-    data[key(c)].push_back(d);
-    return {Status::Ok, std::get<std::string>(d.at("_id").v), {}};
+    Document stored = d;
+    stored.emplace("_id", Value("id" + std::to_string(inserts))); // as MongoStore does
+    const std::string id = std::get<std::string>(stored.at("_id").v);
+    data[key(c)].push_back(std::move(stored));
+    return {Status::Ok, id, {}};
   }
   Result<std::size_t> update(const Collection &c, const Filter &f,
                              const Change &change) override {
@@ -46,8 +50,15 @@ public:
     for (auto &d : data[key(c)]) {
       if (!matches(d, f)) continue;
       for (const auto &s : change.steps()) {
-        if (s.op != Change::Op::Set) return {Status::Invalid, 0, "set only"};
-        d.insert_or_assign(s.field, s.value);
+        if (s.op == Change::Op::Set) {
+          d.insert_or_assign(s.field, s.value);
+        } else if (s.op == Change::Op::Append) {
+          auto &slot = d[s.field];
+          if (!std::holds_alternative<Array>(slot.v)) slot = Value(Array{});
+          std::get<Array>(slot.v).push_back(s.value);
+        } else {
+          return {Status::Invalid, 0, "unsupported change"};
+        }
       }
       ++n;
     }
@@ -67,7 +78,16 @@ public:
 
   Result<std::vector<Document>> find_many(const Collection &, const Filter &, const Fields & = {}) override { return {Status::Invalid, {}, "unused"}; }
   Result<std::size_t> insert_many(const Collection &, const std::vector<Document> &) override { return {Status::Invalid, 0, "unused"}; }
-  Result<bool> claim_once(const Collection &, const std::string &, const std::string & = "consumed") override { return {Status::Invalid, false, "unused"}; }
+  Result<bool> claim_once(const Collection &c, const std::string &id,
+                          const std::string &field = "consumed") override {
+    if (down) return {Status::Unavailable, false, "down"};
+    for (auto &d : data[key(c)])
+      if (matches(d, Filter{}.equals("_id", Value(id))) && !d.count(field)) {
+        d.emplace(field, Value(true));
+        return {Status::Ok, true, {}};
+      }
+    return {Status::Ok, false, {}};
+  }
   Result<std::string> next_number(const std::string &) override { return {Status::Invalid, {}, "unused"}; }
   Result<std::string> put_file(const std::string &, const std::string &, const std::vector<std::uint8_t> &) override { return {Status::Invalid, {}, "unused"}; }
   Result<std::vector<std::uint8_t>> get_file(const std::string &) override { return {Status::Invalid, {}, "unused"}; }
@@ -75,14 +95,37 @@ public:
   Result<bool> remove_file(const std::string &) override { return {Status::Invalid, false, "unused"}; }
 
 private:
+  static const Value *at_path(const Document &d, const std::string &path) {
+    const std::size_t dot = path.find('.');
+    const auto it = d.find(path.substr(0, dot));
+    if (it == d.end()) return nullptr;
+    if (dot == std::string::npos) return &it->second;
+    const auto *inner = std::get_if<Document>(&it->second.v);
+    return inner ? at_path(*inner, path.substr(dot + 1)) : nullptr;
+  }
   static bool matches(const Document &d, const Filter &f) {
     if (f.explicitly_all()) return true;
-    for (const auto &c : f.conditions()) {
-      if (c.op != Filter::Op::Equals) return false;
-      const auto it = d.find(c.field);
-      if (it == d.end() || !(it->second == c.values.at(0))) return false;
+    return !f.conditions().empty() && all_match(d, f.conditions());
+  }
+  static bool all_match(const Document &d,
+                        const std::vector<Filter::Condition> &conditions) {
+    for (const auto &c : conditions) {
+      const Value *v = at_path(d, c.field);
+      if (!v) return false;
+      if (c.op == Filter::Op::Equals) {
+        if (!(*v == c.values.at(0))) return false;
+      } else if (c.op == Filter::Op::Element) {
+        const auto *items = std::get_if<Array>(&v->v);
+        if (!items || std::none_of(items->begin(), items->end(), [&](const Value &item) {
+              const auto *doc = std::get_if<Document>(&item.v);
+              return doc && all_match(*doc, c.element);
+            }))
+          return false;
+      } else {
+        return false;
+      }
     }
-    return !f.conditions().empty();
+    return true;
   }
 };
 

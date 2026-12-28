@@ -6,7 +6,9 @@
 #include "sso_config.hpp"
 #include "sso_identity.hpp"
 
-class IMongodbClient;  // modules/module/mongodb/inc/mongodbc.hpp
+namespace ds {
+class IDataStore;  // modules/module/datastore/inc/datastore.hpp
+}
 
 /**
  * @file sso_provisioning.hpp
@@ -34,7 +36,7 @@ struct ResolvedAccount {
  *
  * A matched account keeps its existing DB role — the IdP never overrides it.
  */
-ResolvedAccount resolve_account(IMongodbClient &db,
+ResolvedAccount resolve_account(ds::IDataStore &db,
                                 const ProviderConfig &provider,
                                 const IdentityClaims &claims);
 

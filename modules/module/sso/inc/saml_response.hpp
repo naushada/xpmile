@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
-class IMongodbClient;  // modules/module/mongodb/inc/mongodbc.hpp
+namespace ds {
+class IDataStore;  // modules/module/datastore/inc/datastore.hpp
+}
 
 /**
  * @file saml_response.hpp
@@ -75,7 +77,7 @@ struct SamlConditionResult {
  */
 SamlConditionResult validate_saml_conditions(const SamlAssertion &assertion,
                                              const SamlConditionExpect &expect,
-                                             IMongodbClient &db,
+                                             ds::IDataStore &db,
                                              std::int64_t now);
 
 } // namespace sso

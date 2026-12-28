@@ -3,7 +3,9 @@
 
 #include <string>
 
-class IMongodbClient;  // modules/module/mongodb/inc/mongodbc.hpp
+namespace ds {
+class IDataStore;  // modules/module/datastore/inc/datastore.hpp
+}
 
 /**
  * @file sso_endpoints.hpp
@@ -46,7 +48,7 @@ SsoHttpResult sso_complete_callback(IIdentityProvider *provider,
                                     const ProviderConfig *config,
                                     const std::string &code,
                                     const std::string &state,
-                                    IMongodbClient &db, SessionManager &sm);
+                                    ds::IDataStore &db, SessionManager &sm);
 
 /// GET /api/v1/sso/session — the account behind the session cookie, or 401.
 SsoHttpResult sso_session_info(const std::string &cookie_header,

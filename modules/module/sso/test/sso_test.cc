@@ -33,6 +33,7 @@
 #include "sso_oidc.hpp"
 #include "sso_provisioning.hpp"
 #include "sso_registry.hpp"
+#include "sso_record.hpp"
 #include "sso_session.hpp"
 #include "sso_util.hpp"
 
@@ -49,113 +50,6 @@ class FakeClock : public sso::IClock {
 public:
   std::int64_t t = 0;
   std::int64_t now_unix() const override { return t; }
-};
-
-// Canned-response + spy test double for IMongodbClient. Only the operations
-// the session store exercises carry state; the rest are inert stubs.
-class MockMongodbClient : public IMongodbClient {
-public:
-  // canned response for get_document()
-  std::string getDocumentResult;
-
-  // spy fields
-  std::string lastCreateColl, lastCreateDoc;
-  std::string lastGetColl, lastGetQuery;
-  std::string lastUpdateColl, lastUpdateFilter, lastUpdateDoc;
-  std::string lastDeleteColl, lastDeleteDoc;
-  int updateCount = 0;
-
-  const std::string &get_database() const override { return m_db; }
-
-  std::string create_document(const std::string &, const std::string &coll,
-                              const std::string &doc) override {
-    lastCreateColl = coll;
-    lastCreateDoc  = doc;
-    return "oid000000000000000000000001";
-  }
-
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override {
-    return 0;
-  }
-
-  bool txnClaimed = false;
-
-  bool update_collection(const std::string &coll, const std::string &filter,
-                         const std::string &document) override {
-    lastUpdateColl   = coll;
-    lastUpdateFilter = filter;
-    lastUpdateDoc    = document;
-    ++updateCount;
-    // Model the atomic single-use claim of an sso_transactions document:
-    // the guarded update matches once, then never again.
-    if (coll == "sso_transactions") {
-      const bool first = !txnClaimed;
-      txnClaimed = true;
-      return first;
-    }
-    return true;
-  }
-
-  std::int32_t update_bulk_document(
-      const std::string &, const std::vector<std::string> &,
-      const std::vector<std::string> &) override {
-    return 0;
-  }
-
-  bool delete_document(const std::string &coll,
-                       const std::string &doc) override {
-    lastDeleteColl = coll;
-    lastDeleteDoc  = doc;
-    return true;
-  }
-
-  // Account lookups distinguish the subject-match query (carries
-  // "ssoIdentities") from the email-match query.
-  std::string accountBySubject;
-  std::string accountByEmail;
-
-  std::string get_document(const std::string &coll, const std::string &query,
-                           const std::string &) override {
-    lastGetColl  = coll;
-    lastGetQuery = query;
-    if (coll == "account") {
-      return query.find("ssoIdentities") != std::string::npos
-                 ? accountBySubject
-                 : accountByEmail;
-    }
-    return getDocumentResult;
-  }
-
-  std::string get_documents(const std::string &, const std::string &,
-                            const std::string &) override {
-    return {};
-  }
-
-  std::string get_documents(const std::string &,
-                            const std::string &) override {
-    return {};
-  }
-
-  std::string next_awbno(const std::string &) override { return {}; }
-
-  std::string store_file(const std::string &, const std::string &,
-                         const std::vector<std::uint8_t> &) override {
-    return {};
-  }
-
-  std::vector<std::uint8_t> fetch_file(const std::string &) override {
-    return {};
-  }
-
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override {
-    return {};
-  }
-
-  bool delete_file(const std::string &) override { return false; }
-
-private:
-  std::string m_db = "testdb";
 };
 
 // Canned-response + spy test double for IHttpClient.
@@ -425,7 +319,6 @@ TEST(SsoConfigTest, Parse_GroupRoleMap_DefaultsToDisabled_WhenAbsent) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 TEST(SessionManagerTest, Create_WritesSessionDoc_ReturnsSid) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -442,7 +335,6 @@ TEST(SessionManagerTest, Create_WritesSessionDoc_ReturnsSid) {
 }
 
 TEST(SessionManagerTest, Create_SidsAreUnique) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -453,7 +345,6 @@ TEST(SessionManagerTest, Create_SidsAreUnique) {
 }
 
 TEST(SessionManagerTest, Create_SetsExpiresAt_FromClock) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000000;
   ds::test::MemoryStore store;
@@ -469,7 +360,6 @@ TEST(SessionManagerTest, Create_SetsExpiresAt_FromClock) {
 }
 
 TEST(SessionManagerTest, Lookup_ValidSid_ReturnsAuthContext) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
   ds::test::MemoryStore store;
@@ -484,7 +374,6 @@ TEST(SessionManagerTest, Lookup_ValidSid_ReturnsAuthContext) {
 }
 
 TEST(SessionManagerTest, Lookup_ExpiredSession_ReturnsInvalid) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
   ds::test::MemoryStore store;
@@ -494,7 +383,6 @@ TEST(SessionManagerTest, Lookup_ExpiredSession_ReturnsInvalid) {
 }
 
 TEST(SessionManagerTest, Lookup_UnknownSid_ReturnsInvalid) {
-  MockMongodbClient db;
   FakeClock clock;
     ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -502,7 +390,6 @@ TEST(SessionManagerTest, Lookup_UnknownSid_ReturnsInvalid) {
 }
 
 TEST(SessionManagerTest, Revoke_DeletesSessionDoc) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -513,7 +400,6 @@ TEST(SessionManagerTest, Revoke_DeletesSessionDoc) {
 }
 
 TEST(SessionManagerTest, Lookup_RefreshesLastSeen_AtMostOncePerMinute) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
   ds::test::MemoryStore store;
@@ -609,7 +495,6 @@ TEST(SessionCacheTest, ConcurrentAccess_NoDataRace) {
 }
 
 TEST(SessionManagerTest, Lookup_SecondCall_HitsCache_NoDbCall) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
   ds::test::MemoryStore store;
@@ -624,7 +509,6 @@ TEST(SessionManagerTest, Lookup_SecondCall_HitsCache_NoDbCall) {
 }
 
 TEST(SessionManagerTest, Lookup_AfterCacheTtlExpiry_FallsThroughToDb) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
   ds::test::MemoryStore store;
@@ -640,7 +524,6 @@ TEST(SessionManagerTest, Lookup_AfterCacheTtlExpiry_FallsThroughToDb) {
 }
 
 TEST(SessionManagerTest, Revoke_PurgesCacheEntry) {
-  MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
   ds::test::MemoryStore store;
@@ -1018,7 +901,7 @@ TEST(ConfigReloadTest, InvalidConfig_KeepsLastGood) {
 
 class OidcProviderTest : public ::testing::Test {
 protected:
-  MockMongodbClient                  m_db;
+  ds::test::MemoryStore              m_db;
   MockHttpClient                     m_http;
   FakeClock                          m_clock;
   sso::EvpPkeyPtr                    m_key;
@@ -1052,12 +935,11 @@ protected:
         m_clock);
 
     // The transaction handle_callback() will read.
-    m_db.getDocumentResult = nlohmann::json{{"_id", m_state},
-                                            {"provider", "corp"},
-                                            {"nonce", m_nonce},
-                                            {"codeVerifier", "verifier-abc"},
-                                            {"returnTo", "/main"}}
-                                 .dump();
+    m_db.at("xpmile.sso_transactions") = {{{"_id", m_state},
+                                           {"provider", "corp"},
+                                           {"nonce", m_nonce},
+                                           {"codeVerifier", "verifier-abc"},
+                                           {"returnTo", "/main"}}};
     // The JWKS the IdP serves at jwks_uri.
     sso::HttpResponse jwks_resp;
     jwks_resp.status = 200;
@@ -1108,14 +990,20 @@ TEST_F(OidcProviderTest, BuildsAuthorizeUrl_WithAllParams) {
 
 TEST_F(OidcProviderTest, PersistsTransaction_WithStateNonceVerifier) {
   const sso::AuthnRequest req = m_provider->begin_login("/dashboard");
-  EXPECT_EQ(m_db.lastCreateColl, "sso_transactions");
+  ASSERT_EQ(m_db.at("xpmile.sso_transactions").size(), 2u);  // fixture + new
 
-  const nlohmann::json doc = nlohmann::json::parse(m_db.lastCreateDoc);
-  EXPECT_EQ(doc.value("_id", std::string{}), req.transaction_id);  // _id == state
-  EXPECT_EQ(doc.value("provider", std::string{}), "corp");
-  EXPECT_FALSE(doc.value("nonce", std::string{}).empty());
-  EXPECT_FALSE(doc.value("codeVerifier", std::string{}).empty());
-  EXPECT_EQ(doc.value("returnTo", std::string{}), "/dashboard");
+  const ds::Document &doc = m_db.at("xpmile.sso_transactions")[1];
+  EXPECT_EQ(sso::text(doc, "_id"), req.transaction_id);  // _id == state
+  EXPECT_EQ(sso::text(doc, "provider"), "corp");
+  EXPECT_FALSE(sso::text(doc, "nonce").empty());
+  EXPECT_FALSE(sso::text(doc, "codeVerifier").empty());
+  EXPECT_EQ(sso::text(doc, "returnTo"), "/dashboard");
+}
+
+TEST_F(OidcProviderTest, TransactionNotStored_NoRedirectToProvider) {
+  m_db.down = true;
+  const sso::SsoHttpResult r = sso::sso_begin_login(m_provider.get(), "/main");
+  EXPECT_EQ(r.location, "/login?error=login_failed");
 }
 
 TEST_F(OidcProviderTest, RedirectUri_PinnedToPublicBaseUrl) {
@@ -1145,12 +1033,10 @@ TEST_F(OidcProviderTest, ValidCode_ExchangesAndReturnsClaims) {
 TEST_F(OidcProviderTest, Transaction_ClaimedAtomically) {
   set_token_response(sign_jwt(m_key.get(), id_header(), id_payload()));
   m_provider->handle_callback("auth-code", m_state);
-  EXPECT_EQ(m_db.lastUpdateColl, "sso_transactions");
-  EXPECT_NE(m_db.lastUpdateDoc.find("consumed"), std::string::npos);
+  EXPECT_EQ(m_db.at("xpmile.sso_transactions")[0].count("consumed"), 1u);
 }
 
 TEST_F(OidcProviderTest, UnknownState_Rejected) {
-  m_db.getDocumentResult = "";  // no such transaction
   const sso::IdentityClaims r =
       m_provider->handle_callback("auth-code", "no-such-state");
   EXPECT_FALSE(r.ok);
@@ -1197,7 +1083,7 @@ TEST_F(OidcProviderTest, NonceMismatchVsTransaction_Rejected) {
 
 class ProvisioningTest : public ::testing::Test {
 protected:
-  MockMongodbClient   m_db;
+  ds::test::MemoryStore m_db;
   sso::ProviderConfig m_provider;
   sso::IdentityClaims m_claims;
 
@@ -1213,68 +1099,79 @@ protected:
     m_claims.display_name   = "Jane";
   }
 
-  // An existing account document, role "Employee".
-  static std::string account_doc() {
-    return nlohmann::json{{"loginCredentials", {{"accountCode", "acme-jane"}}},
-                          {"personalInfo", {{"role", "Employee"}}}}
-        .dump();
+  /// Store an "Employee" account; @p link and @p email say how it can be found.
+  void seed_account(bool link, const std::string &email = {}) {
+    ds::Document acc{
+        {"_id", "a1"},
+        {"loginCredentials", ds::Document{{"accountCode", "acme-jane"}}},
+        {"personalInfo", ds::Document{{"role", "Employee"}, {"email", email}}}};
+    if (link)
+      acc.emplace("ssoIdentities",
+                  ds::Array{ds::Document{{"provider", "corp"},
+                                         {"subject", "idp|user-1"}}});
+    m_db.at("xpmile.account") = {acc};
+  }
+  const std::vector<ds::Document> &accounts() { return m_db.at("xpmile.account"); }
+  std::string linked_subject() {
+    const auto it = accounts().at(0).find("ssoIdentities");
+    if (it == accounts()[0].end()) return {};
+    const auto &items = std::get<ds::Array>(it->second.v);
+    return sso::text(std::get<ds::Document>(items.at(0).v), "subject");
   }
 };
 
 TEST_F(ProvisioningTest, SubjectMatch_UsesLinkedAccount) {
-  m_db.accountBySubject = account_doc();
+  seed_account(/*link=*/true);
   const sso::ResolvedAccount r =
       sso::resolve_account(m_db, m_provider, m_claims);
   ASSERT_TRUE(r.ok) << r.error;
   EXPECT_EQ(r.account_code, "acme-jane");
+  EXPECT_EQ(accounts().size(), 1u);
 }
 
 TEST_F(ProvisioningTest, EmailMatch_VerifiedEmail_LinksAndUsesAccount) {
-  m_db.accountBySubject = "";              // not yet linked
-  m_db.accountByEmail   = account_doc();   // but a verified-email match exists
+  seed_account(/*link=*/false, "jane@acme.com");
+  m_claims.email = "Jane@acme.com";  // matching ignores case
   const sso::ResolvedAccount r =
       sso::resolve_account(m_db, m_provider, m_claims);
   ASSERT_TRUE(r.ok) << r.error;
   EXPECT_EQ(r.account_code, "acme-jane");
-  // The SSO identity was linked onto the matched account.
-  EXPECT_EQ(m_db.lastUpdateColl, "account");
-  EXPECT_NE(m_db.lastUpdateDoc.find("ssoIdentities"), std::string::npos);
+  EXPECT_EQ(linked_subject(), "idp|user-1");
+  EXPECT_EQ(accounts().size(), 1u);
 }
 
 TEST_F(ProvisioningTest, EmailMatch_UnverifiedEmail_FallsThroughToJit) {
-  m_db.accountBySubject   = "";
-  m_db.accountByEmail     = account_doc();
+  seed_account(/*link=*/false, "jane@acme.com");
   m_claims.email_verified = false;  // email-match path requires verified email
   const sso::ResolvedAccount r =
       sso::resolve_account(m_db, m_provider, m_claims);
   ASSERT_TRUE(r.ok) << r.error;
-  EXPECT_EQ(m_db.lastCreateColl, "account");  // JIT-created, not matched
+  EXPECT_EQ(accounts().size(), 2u);  // JIT-created, not matched
+  EXPECT_NE(r.account_code, "acme-jane");
 }
 
 TEST_F(ProvisioningTest, EmailOutsideAllowedDomains_Rejected) {
-  m_db.accountBySubject = "";
-  m_claims.email        = "jane@evil.com";  // outside allowed_email_domains
+  m_claims.email = "jane@evil.com";  // outside allowed_email_domains
   const sso::ResolvedAccount r =
       sso::resolve_account(m_db, m_provider, m_claims);
   EXPECT_FALSE(r.ok);
-  EXPECT_TRUE(m_db.lastCreateColl.empty());  // no match, no JIT
+  EXPECT_TRUE(accounts().empty());  // no match, no JIT
 }
 
 TEST_F(ProvisioningTest, NoMatch_JitCreatesAccount_WithDefaultRole) {
-  m_db.accountBySubject = "";
-  m_db.accountByEmail   = "";
   const sso::ResolvedAccount r =
       sso::resolve_account(m_db, m_provider, m_claims);
   ASSERT_TRUE(r.ok) << r.error;
-  EXPECT_EQ(m_db.lastCreateColl, "account");
+  ASSERT_EQ(accounts().size(), 1u);
   EXPECT_EQ(r.role, "Customer");  // the provider default
-  const nlohmann::json doc = nlohmann::json::parse(m_db.lastCreateDoc);
-  EXPECT_EQ(doc["personalInfo"]["role"], "Customer");
+  EXPECT_EQ(sso::text(accounts()[0], "personalInfo.role"), "Customer");
+  EXPECT_EQ(sso::text(accounts()[0], "loginCredentials.accountCode"),
+            r.account_code);
+  EXPECT_FALSE(sso::text(accounts()[0], "_id").empty());
+  EXPECT_EQ(linked_subject(), "idp|user-1");
 }
 
 TEST_F(ProvisioningTest, Jit_GroupRoleMap_MapsGroupToRole) {
-  m_db.accountBySubject = "";
-  m_db.accountByEmail   = "";
   m_provider.group_role_map_enabled = true;
   m_provider.group_role_map         = {{"xpmile-admins", "Admin"}};
   m_claims.groups                   = {"xpmile-admins"};
@@ -1285,7 +1182,7 @@ TEST_F(ProvisioningTest, Jit_GroupRoleMap_MapsGroupToRole) {
 }
 
 TEST_F(ProvisioningTest, MatchedAccount_KeepsExistingDbRole) {
-  m_db.accountBySubject = account_doc();  // existing role is "Employee"
+  seed_account(/*link=*/true);  // existing role is "Employee"
   // Even a group that would map to Admin must not override a matched account.
   m_provider.group_role_map_enabled = true;
   m_provider.group_role_map         = {{"some-group", "Admin"}};
@@ -1294,6 +1191,14 @@ TEST_F(ProvisioningTest, MatchedAccount_KeepsExistingDbRole) {
       sso::resolve_account(m_db, m_provider, m_claims);
   ASSERT_TRUE(r.ok) << r.error;
   EXPECT_EQ(r.role, "Employee");
+}
+
+TEST_F(ProvisioningTest, DatabaseDown_DoesNotCreateAnAccount) {
+  m_db.down = true;
+  const sso::ResolvedAccount r =
+      sso::resolve_account(m_db, m_provider, m_claims);
+  EXPECT_FALSE(r.ok);
+  EXPECT_EQ(m_db.inserts, 0);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1336,7 +1241,6 @@ TEST(SsoEndpointTest, Login_NonLocalReturnTo_Rejected) {
 }
 
 TEST(SsoEndpointTest, Callback_SuccessfulClaims_CreatesSession_SetsCookie_302) {
-  MockMongodbClient db;  // empty account lookups -> resolve_account JIT-creates
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -1352,14 +1256,13 @@ TEST(SsoEndpointTest, Callback_SuccessfulClaims_CreatesSession_SetsCookie_302) {
   cfg.default_role = "Customer";
 
   const sso::SsoHttpResult r =
-      sso::sso_complete_callback(&p, &cfg, "code", "state", db, sm);
+      sso::sso_complete_callback(&p, &cfg, "code", "state", store, sm);
   EXPECT_EQ(r.status, 302);
   EXPECT_EQ(r.location, "/dashboard");
   EXPECT_NE(r.set_cookie.find("xpmile_session="), std::string::npos);
 }
 
 TEST(SsoEndpointTest, Callback_FailedClaims_NoSession_RedirectsToLoginError) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -1371,7 +1274,7 @@ TEST(SsoEndpointTest, Callback_FailedClaims_NoSession_RedirectsToLoginError) {
   cfg.id = "mock";
 
   const sso::SsoHttpResult r =
-      sso::sso_complete_callback(&p, &cfg, "code", "state", db, sm);
+      sso::sso_complete_callback(&p, &cfg, "code", "state", store, sm);
   EXPECT_EQ(r.status, 302);
   EXPECT_NE(r.location.find("/login"), std::string::npos);
   EXPECT_TRUE(r.set_cookie.empty());          // no session cookie
@@ -1379,7 +1282,6 @@ TEST(SsoEndpointTest, Callback_FailedClaims_NoSession_RedirectsToLoginError) {
 }
 
 TEST(SsoEndpointTest, Session_ValidCookie_ReturnsAccount) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -1394,7 +1296,6 @@ TEST(SsoEndpointTest, Session_ValidCookie_ReturnsAccount) {
 }
 
 TEST(SsoEndpointTest, Session_NoCookie_Returns401) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -1402,7 +1303,6 @@ TEST(SsoEndpointTest, Session_NoCookie_Returns401) {
 }
 
 TEST(SsoEndpointTest, Logout_DeletesSession_ClearsCookie) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   sso::SessionManager sm(store, clock);
@@ -1444,7 +1344,7 @@ std::string saml_request_param(const std::string &url) {
 
 class SamlAuthnRequestTest : public ::testing::Test {
 protected:
-  MockMongodbClient   m_db;
+  ds::test::MemoryStore m_db;
   FakeClock           m_clock;
   sso::ProviderConfig m_config;
   std::unique_ptr<sso::SamlProvider> m_provider;
@@ -1480,9 +1380,10 @@ TEST_F(SamlAuthnRequestTest, Build_ContainsIssuerAndAcsUrl) {
 
 TEST_F(SamlAuthnRequestTest, Build_PersistsTransaction_WithRequestId) {
   const sso::AuthnRequest req = m_provider->begin_login("/main");
-  EXPECT_EQ(m_db.lastCreateColl, "sso_transactions");
+  ASSERT_EQ(m_db.at("xpmile.sso_transactions").size(), 1u);
   // The transaction is keyed by the AuthnRequest ID …
-  EXPECT_NE(m_db.lastCreateDoc.find(req.transaction_id), std::string::npos);
+  EXPECT_EQ(sso::text(m_db.at("xpmile.sso_transactions")[0], "_id"),
+            req.transaction_id);
   // … and RelayState carries it back on the callback.
   EXPECT_NE(req.redirect_url.find("RelayState=" + req.transaction_id),
             std::string::npos);
@@ -1775,7 +1676,7 @@ protected:
   // 2026-05-21T12:00:00Z — between the assertion's NotBefore and NotOnOrAfter.
   static constexpr std::int64_t kNow = 1779364800;
 
-  MockMongodbClient        m_db;
+  ds::test::MemoryStore    m_db;
   sso::SamlAssertion       m_assertion;
   sso::SamlConditionExpect m_expect;
 
@@ -1790,8 +1691,8 @@ protected:
     m_expect.recipient = "https://app.test/api/v1/sso/callback/partner";
 
     // The login transaction "_req1" answers.
-    m_db.getDocumentResult =
-        R"({"_id":"_req1","provider":"partner","returnTo":"/main"})";
+    m_db.at("xpmile.sso_transactions") = {
+        {{"_id", "_req1"}, {"provider", "partner"}, {"returnTo", "/main"}}};
   }
 };
 
@@ -1826,7 +1727,7 @@ TEST_F(SamlConditionsTest, InResponseTo_ConsumedAtomically) {
       sso::validate_saml_conditions(m_assertion, m_expect, m_db, kNow);
   ASSERT_TRUE(r.ok) << r.error;
   EXPECT_EQ(r.return_to, "/main");
-  EXPECT_EQ(m_db.lastUpdateColl, "sso_transactions");  // claimed single-use
+  EXPECT_EQ(m_db.at("xpmile.sso_transactions")[0].count("consumed"), 1u);
 }
 
 TEST_F(SamlConditionsTest, ReplayedInResponseTo_SecondCallRejected) {
@@ -1913,7 +1814,7 @@ const char *kSamlCallbackTemplate = R"SAML(<samlp:Response
 
 class SamlCallbackTest : public ::testing::Test {
 protected:
-  MockMongodbClient   m_db;
+  ds::test::MemoryStore m_db;
   FakeClock           m_clock;
   sso::ProviderConfig m_config;
   std::string         m_signed_b64;  // base64 of the validly signed response
@@ -1933,8 +1834,8 @@ protected:
     m_config.idp_signing_cert = make_cert_pem(idp_key.get());
 
     m_clock.t = 1779364800;  // 2026-05-21T12:00:00Z — inside the window
-    m_db.getDocumentResult =
-        R"({"_id":"_req1","provider":"partner","returnTo":"/main"})";
+    m_db.at("xpmile.sso_transactions") = {
+        {{"_id", "_req1"}, {"provider", "partner"}, {"returnTo", "/main"}}};
 
     m_provider = std::make_unique<sso::SamlProvider>(
         m_config, "https://app.test", m_db, m_clock);
@@ -2044,10 +1945,10 @@ TEST(SessionManagerTest, Create_NotStored_ReturnsNoSid) {
 }
 
 TEST(SsoEndpointTest, Callback_SessionNotStored_NoCookie) {
-  MockMongodbClient db;
   FakeClock clock;
   ds::test::MemoryStore store;
   store.down = true;
+  ds::test::MemoryStore accounts;  // the account is fine; only the session fails
   sso::SessionManager sm(store, clock);
   MockIdentityProvider p;
   p.callbackResult.ok      = true;
@@ -2057,7 +1958,7 @@ TEST(SsoEndpointTest, Callback_SessionNotStored_NoCookie) {
   cfg.id           = "mock";
   cfg.default_role = "Customer";
   const sso::SsoHttpResult r =
-      sso::sso_complete_callback(&p, &cfg, "code", "state", db, sm);
+      sso::sso_complete_callback(&p, &cfg, "code", "state", accounts, sm);
   EXPECT_TRUE(r.set_cookie.empty());
   EXPECT_NE(r.location.find("error=session_failed"), std::string::npos);
 }

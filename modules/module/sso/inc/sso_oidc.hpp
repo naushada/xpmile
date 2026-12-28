@@ -7,7 +7,9 @@
 #include "sso_http_client.hpp"
 #include "sso_identity.hpp"
 
-class IMongodbClient;  // modules/module/mongodb/inc/mongodbc.hpp
+namespace ds {
+class IDataStore;  // modules/module/datastore/inc/datastore.hpp
+}
 
 /**
  * @file sso_oidc.hpp
@@ -66,7 +68,7 @@ bool fetch_discovery(IHttpClient &http, const std::string &issuer,
 class OidcProvider : public IIdentityProvider {
 public:
   OidcProvider(ProviderConfig config, OidcEndpoints endpoints,
-               std::string public_base_url, IMongodbClient &db,
+               std::string public_base_url, ds::IDataStore &db,
                IHttpClient &http, IClock &clock);
 
   OidcProvider(const OidcProvider &) = delete;
@@ -101,7 +103,7 @@ private:
   ProviderConfig  m_config;
   OidcEndpoints   m_endpoints;
   std::string     m_public_base_url;
-  IMongodbClient &m_db;
+  ds::IDataStore &m_db;
   IHttpClient    &m_http;
   IClock         &m_clock;
 };
