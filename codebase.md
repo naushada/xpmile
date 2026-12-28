@@ -95,14 +95,15 @@ Parses command-line flags with `ACE_Get_Opt`, then:
 | `--mongo-db-connection-pool` | 50 | Pool size |
 | `--mongo-db-name` | — | Database name |
 | `--email-from-name/id/password` | — | Outgoing email credentials |
-| `--remote-db` | off | Use WebSocket DB proxy (ws-db-agent) instead of local MongoDB |
+| `--db-location` | `local` | `local` or `remote` (through ws-db-agent) |
+| `--remote-db` | off | Same as `--db-location remote` |
 | `--agent-port` | — | Dedicated mTLS port for wsdbagent (self-hosted only) |
 | `--tls-cert` | — | Server certificate PEM (mTLS mode) |
 | `--tls-key` | — | Server private key PEM (mTLS mode) |
 | `--tls-ca` | — | CA cert to verify agent client cert (mTLS mode) |
 | `--help` | — | Print usage and exit 0 |
 
-When `--remote-db` is set without `--agent-port` / TLS flags, `WsDbServer` runs in Heroku mode — it waits for an upgraded WebSocket handed off from `WebConnection`. When all four TLS flags are provided, it binds its own `ACE_SSL_SOCK_Acceptor` on `--agent-port` and performs the WebSocket handshake itself.
+In remote mode `--tls-cert`, `--tls-key` and `--tls-ca` are required; the server does not start without them, and in local mode it does not start with them or with `--agent-port`. Without `--agent-port`, `WsDbServer` runs in Heroku mode — it waits for an upgraded WebSocket handed off from `WebConnection`. With `--agent-port` it binds its own `ACE_SSL_SOCK_Acceptor` on that port and performs the WebSocket handshake itself. The image adds its own certificate options in remote mode.
 
 **CLI implementation** — options are stored in a `std::array<std::string, N>` indexed by `CommandArgumentName` enum (defined in `webservice.hpp`). A `constexpr idx(Arg)` helper casts the enum to `std::size_t` for clean indexing. Parsing is table-driven: a `constexpr kOptMap[]` of `(char, Arg)` pairs maps each short option to its enum slot. `opt_int()` converts string → int with a fallback default for `port` and `worker`.
 
