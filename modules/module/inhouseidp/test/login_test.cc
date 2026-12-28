@@ -19,6 +19,8 @@
 
 #include "../../datastore/test/memory_store.hpp"
 
+#include "../../datastore/test/json_doc.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -39,47 +41,8 @@ public:
   }
 };
 
-class MockMongodbClient : public IMongodbClient {
-public:
-  struct CreateCall { std::string db, coll, doc; };
-  std::vector<CreateCall> creates;
 
-  std::map<std::string, std::string> canned_get_document;
-  std::string database;
-
-  const std::string &get_database() const override { return database; }
-  std::string create_document(const std::string &db, const std::string &coll,
-                               const std::string &doc) override {
-    creates.push_back({db, coll, doc});
-    return "fake-oid";
-  }
-  std::string get_document(const std::string &coll, const std::string &,
-                            const std::string &) override {
-    auto it = canned_get_document.find(coll);
-    return (it == canned_get_document.end()) ? std::string{} : it->second;
-  }
-
-  // ── stubs ───────────────────────────────────────────────────────────────
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override { return 0; }
-  bool update_collection(const std::string &, const std::string &,
-                         const std::string &) override { return false; }
-  std::int32_t update_bulk_document(const std::string &,
-                                    const std::vector<std::string> &,
-                                    const std::vector<std::string> &) override { return 0; }
-  bool delete_document(const std::string &, const std::string &) override { return false; }
-  std::string get_documents(const std::string &, const std::string &,
-                             const std::string &) override { return {}; }
-  std::string get_documents(const std::string &, const std::string &) override { return {}; }
-  std::string next_awbno(const std::string & = "AWB") override { return {}; }
-  std::string store_file(const std::string &, const std::string &,
-                          const std::vector<std::uint8_t> &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file(const std::string &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override { return {}; }
-  bool delete_file(const std::string &) override { return false; }
-};
-
-void seed_valid_pending(MockMongodbClient &db, std::int64_t now = 1000) {
+void seed_valid_pending(ds::test::MemoryStore &db, std::int64_t now = 1000) {
   nlohmann::json pending = {
       {"_id",                    "RT1"},
       {"client_id",              "xpmile-spa"},
@@ -91,10 +54,10 @@ void seed_valid_pending(MockMongodbClient &db, std::int64_t now = 1000) {
       {"code_challenge_method",  "S256"},
       {"expiresAt",              now + 600},
   };
-  db.canned_get_document["idp_pending_auth"] = pending.dump();
+  db.at("idp.idp_pending_auth") = {ds::test::from_json(pending)};
 }
 
-void seed_valid_account(MockMongodbClient &db) {
+void seed_valid_account(ds::test::MemoryStore &db) {
   nlohmann::json acct = {
       {"accountCode",  "alice"},
       {"passwordHash", "$HASH$"},
@@ -102,7 +65,7 @@ void seed_valid_account(MockMongodbClient &db) {
       {"name",         "Alice"},
       {"role",         "Customer"},
   };
-  db.canned_get_document["account"] = acct.dump();
+  db.at("idp.account") = {ds::test::from_json(acct)};
 }
 
 } // namespace
@@ -112,7 +75,7 @@ TEST(IdpLogin, ValidCredentials_CreatesSession_Returns200_WithRedirectTo) {
   // instead of 302 — the SPA (ui-idp Phase F) navigates itself. The
   // Set-Cookie still rides on the 200 so the next /authorize call
   // carries the new session.
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   TestClock clock;
   clock.now = 1000;
@@ -142,7 +105,7 @@ TEST(IdpLogin, ValidCredentials_CreatesSession_Returns200_WithRedirectTo) {
   EXPECT_NE(r.set_cookie.find("xpmile_idp_session="),           std::string::npos);
 
   // Session was persisted.
-  EXPECT_TRUE(db.creates.empty());
+  EXPECT_EQ(db.inserts, 0);
   ASSERT_EQ(store.at("idp.sessions").size(), 1u);
   const ds::Document &s = store.at("idp.sessions")[0];
   EXPECT_EQ(std::get<std::string>(s.at("accountCode").v), "alice");
@@ -155,7 +118,7 @@ TEST(IdpLogin, ValidCredentials_CreatesSession_Returns200_WithRedirectTo) {
 }
 
 TEST(IdpLogin, EmptyCredentials_Returns_400) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   TestClock clock;
   ds::test::MemoryStore store;
@@ -167,7 +130,7 @@ TEST(IdpLogin, EmptyCredentials_Returns_400) {
 }
 
 TEST(IdpLogin, MissingPendingAuthCookie_Returns_400) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   TestClock clock;
   ds::test::MemoryStore store;
@@ -179,7 +142,7 @@ TEST(IdpLogin, MissingPendingAuthCookie_Returns_400) {
 }
 
 TEST(IdpLogin, UnknownPendingAuth_Returns_400) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   TestClock clock;
   // No seed → get_document returns empty.
@@ -192,7 +155,7 @@ TEST(IdpLogin, UnknownPendingAuth_Returns_400) {
 }
 
 TEST(IdpLogin, ExpiredPendingAuth_Returns_400) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   TestClock clock;
   clock.now = 99999;
@@ -207,7 +170,7 @@ TEST(IdpLogin, ExpiredPendingAuth_Returns_400) {
 }
 
 TEST(IdpLogin, WrongPassword_Returns_401_NoSessionCreated) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   verifier.next_result = false;  // hash mismatch
   TestClock clock;
@@ -225,7 +188,7 @@ TEST(IdpLogin, WrongPassword_Returns_401_NoSessionCreated) {
 }
 
 TEST(IdpLogin, UnknownAccount_Returns_401_SameAs_WrongPassword) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockPasswordVerifier verifier;
   TestClock clock;
   seed_valid_pending(db);

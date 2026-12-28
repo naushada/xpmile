@@ -33,52 +33,16 @@
 #include "mongodbc.hpp"
 #include "sign_jwt_on_prem.hpp"
 
+#include "../../datastore/test/memory_store.hpp"
+
+#include "../../datastore/test/json_doc.hpp"
+
 namespace {
 
-// ── MockMongodbClient ────────────────────────────────────────────────────────
+// ── ds::test::MemoryStore ────────────────────────────────────────────────────────
 // Minimal IMongodbClient impl: only get_document is wired; the rest throw
 // or return defaults. SIGN_JWT only calls get_document.
 
-class MockMongodbClient : public IMongodbClient {
-public:
-  std::string canned_doc;     // returned by get_document
-  std::string last_coll;
-  std::string last_query;
-  std::string last_projection;
-  std::string database;
-
-  const std::string &get_database() const override { return database; }
-
-  std::string get_document(const std::string &coll,
-                           const std::string &query,
-                           const std::string &projection) override {
-    last_coll       = coll;
-    last_query      = query;
-    last_projection = projection;
-    return canned_doc;
-  }
-
-  // Stubs — never called by sign_jwt_on_prem.
-  std::string create_document(const std::string &, const std::string &,
-                              const std::string &) override { return {}; }
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override { return 0; }
-  bool update_collection(const std::string &, const std::string &,
-                         const std::string &) override { return false; }
-  std::int32_t update_bulk_document(const std::string &,
-                                    const std::vector<std::string> &,
-                                    const std::vector<std::string> &) override { return 0; }
-  bool delete_document(const std::string &, const std::string &) override { return false; }
-  std::string get_documents(const std::string &, const std::string &,
-                            const std::string &) override { return {}; }
-  std::string get_documents(const std::string &, const std::string &) override { return {}; }
-  std::string next_awbno(const std::string & = "AWB") override { return {}; }
-  std::string store_file(const std::string &, const std::string &,
-                         const std::vector<std::uint8_t> &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file(const std::string &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override { return {}; }
-  bool delete_file(const std::string &) override { return false; }
-};
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -146,7 +110,7 @@ TEST(SignJwtDispatch, RoundTrip_SignThenVerifyWithPublicKey) {
   ASSERT_FALSE(priv_pem.empty()) << "missing private key fixture";
   ASSERT_FALSE(pub_pem.empty())  << "missing public key fixture";
 
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json key_doc = {
       // Production shape (matches Vaadin IdpSigningKeyService): the
       // domain kid lives in its own `kid` field, NOT in _id (which is
@@ -158,7 +122,7 @@ TEST(SignJwtDispatch, RoundTrip_SignThenVerifyWithPublicKey) {
       {"privateKeyPem", priv_pem},
       {"active",        true},
   };
-  db.canned_doc = key_doc.dump();
+  db.at("idp.idp_signing_keys") = {ds::test::from_json(key_doc)};
 
   const std::string to_sign = "header_b64u.payload_b64u";
   auto req = make_sign_request("kid-test-1", to_sign);
@@ -184,12 +148,12 @@ TEST(SignJwtDispatch, RoundTrip_SignThenVerifyWithPublicKey) {
 
 TEST(SignJwtDispatch, KidCurrent_QueriesByActiveTrue) {
   const std::string priv_pem = read_file(IDP_TEST_PRIV_KEY_PATH);
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json key_doc = {
       {"kid", "active-kid"}, {"alg", "RS256"},
       {"privateKeyPem", priv_pem}, {"active", true},
   };
-  db.canned_doc = key_doc.dump();
+  db.at("idp.idp_signing_keys") = {ds::test::from_json(key_doc)};
 
   auto req = make_sign_request("current", "h.p");
   dbproto::DbResponse rsp;
@@ -198,19 +162,17 @@ TEST(SignJwtDispatch, KidCurrent_QueriesByActiveTrue) {
 
   ASSERT_TRUE(rsp.ok) << rsp.errmsg;
   EXPECT_EQ(rsp.sval, "active-kid");
-  // The query targeted the active key, not a specific kid.
-  EXPECT_NE(db.last_query.find("\"active\""), std::string::npos)
-      << "expected query against active:true; got: " << db.last_query;
+
 }
 
 TEST(SignJwtDispatch, SpecificKid_QueriesById) {
   const std::string priv_pem = read_file(IDP_TEST_PRIV_KEY_PATH);
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json key_doc = {
       {"kid", "kid-specific"}, {"alg", "RS256"},
       {"privateKeyPem", priv_pem}, {"active", false},
   };
-  db.canned_doc = key_doc.dump();
+  db.at("idp.idp_signing_keys") = {ds::test::from_json(key_doc)};
 
   auto req = make_sign_request("kid-specific", "h.p");
   dbproto::DbResponse rsp;
@@ -219,13 +181,22 @@ TEST(SignJwtDispatch, SpecificKid_QueriesById) {
 
   ASSERT_TRUE(rsp.ok) << rsp.errmsg;
   EXPECT_EQ(rsp.sval, "kid-specific");
-  EXPECT_NE(db.last_query.find("kid-specific"), std::string::npos)
-      << "expected query by _id=kid-specific; got: " << db.last_query;
+
+}
+
+TEST(SignJwtDispatch, KidIsAValueNeverAQuery) {
+  const std::string priv_pem = read_file(IDP_TEST_PRIV_KEY_PATH);
+  ds::test::MemoryStore db;
+  db.at("idp.idp_signing_keys") = {ds::test::from_json(
+      {{"kid", "real"}, {"alg", "RS256"}, {"privateKeyPem", priv_pem}, {"active", true}})};
+  auto req = make_sign_request(R"(x","active":true,"y":")", "h.p");
+  dbproto::DbResponse rsp;
+  agent::sign_jwt_on_prem(db, req, rsp);
+  EXPECT_FALSE(rsp.ok);
 }
 
 TEST(SignJwtDispatch, UnknownKid_Errors) {
-  MockMongodbClient db;
-  db.canned_doc = "";  // get_document returns empty when no doc
+  ds::test::MemoryStore db;
 
   auto req = make_sign_request("nonexistent-kid", "h.p");
   dbproto::DbResponse rsp;
@@ -239,12 +210,12 @@ TEST(SignJwtDispatch, UnknownKid_Errors) {
 
 TEST(SignJwtDispatch, NonRs256AlgInStoredKey_Errors) {
   const std::string priv_pem = read_file(IDP_TEST_PRIV_KEY_PATH);
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json key_doc = {
       {"kid", "k"}, {"alg", "ES256"},  // wrong alg
       {"privateKeyPem", priv_pem}, {"active", true},
   };
-  db.canned_doc = key_doc.dump();
+  db.at("idp.idp_signing_keys") = {ds::test::from_json(key_doc)};
 
   auto req = make_sign_request("current", "h.p");
   dbproto::DbResponse rsp;
@@ -256,13 +227,13 @@ TEST(SignJwtDispatch, NonRs256AlgInStoredKey_Errors) {
 }
 
 TEST(SignJwtDispatch, MalformedPrivateKey_Errors) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json key_doc = {
       {"kid", "k"}, {"alg", "RS256"},
       {"privateKeyPem", "-----BEGIN PRIVATE KEY-----\nGARBAGE\n-----END PRIVATE KEY-----\n"},
       {"active", true},
   };
-  db.canned_doc = key_doc.dump();
+  db.at("idp.idp_signing_keys") = {ds::test::from_json(key_doc)};
 
   auto req = make_sign_request("current", "h.p");
   dbproto::DbResponse rsp;

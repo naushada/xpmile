@@ -7,7 +7,9 @@
 #include "sso_endpoints.hpp"  // sso::SsoHttpResult
 #include "sso_session.hpp"     // sso::IClock
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_password_reset.hpp
@@ -48,7 +50,7 @@ struct PasswordResetConfig {
 sso::SsoHttpResult reset_request(
     const std::string &email,
     const std::string &account_code,   // either; email wins when both present
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IEmailSender &email_sender,
     sso::IClock &clock,
     const PasswordResetConfig &cfg);
@@ -56,7 +58,7 @@ sso::SsoHttpResult reset_request(
 sso::SsoHttpResult reset_confirm(
     const std::string &token,
     const std::string &new_password,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IPasswordHasher &hasher,
     IdpSessionManager &sessions,
     sso::IClock &clock,

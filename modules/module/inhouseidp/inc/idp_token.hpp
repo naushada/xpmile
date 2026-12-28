@@ -7,7 +7,9 @@
 #include "sso_endpoints.hpp"  // sso::SsoHttpResult
 #include "sso_session.hpp"     // sso::IClock
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_token.hpp
@@ -30,7 +32,7 @@ class IJwtSigner;
 
 sso::SsoHttpResult token(
     const std::map<std::string, std::string> &form,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IJwtSigner &signer,
     const std::string &issuer,
     sso::IClock &clock);

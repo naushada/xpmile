@@ -7,7 +7,8 @@
 #include "idp_cookie.hpp"
 #include "idp_session.hpp"
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_util.hpp"  // sso::random_token
 
 namespace idp {
@@ -32,6 +33,14 @@ sso::SsoHttpResult error_400(const std::string &error,
   nlohmann::json body = {{"error", error}};
   if (!description.empty()) body["error_description"] = description;
   r.body = body.dump();
+  return r;
+}
+
+sso::SsoHttpResult server_error() {
+  sso::SsoHttpResult r;
+  r.status       = 500;
+  r.content_type = "application/json";
+  r.body         = R"({"error":"server_error"})";
   return r;
 }
 
@@ -73,7 +82,7 @@ bool scope_contains(const std::string &scope, const std::string &token) {
 sso::SsoHttpResult authorize(
     const std::map<std::string, std::string> &query,
     const std::string &cookie_header,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IdpClientRegistry &registry,
     IdpSessionManager &sessions,
     sso::IClock &clock) {
@@ -136,7 +145,7 @@ sso::SsoHttpResult authorize(
     // No session: persist the pending request, redirect to /login,
     // bind via the xpmile_idp_pending cookie.
     const std::string req_token = sso::random_token(32);
-    nlohmann::json doc = {
+    const ds::Document doc{
         {"_id",                    req_token},
         {"client_id",              client_id},
         {"redirect_uri",           redirect_uri},
@@ -147,7 +156,8 @@ sso::SsoHttpResult authorize(
         {"code_challenge_method",  chal_method},
         {"expiresAt",              now + kPendingMaxAgeSec},
     };
-    db.create_document("idp", "idp_pending_auth", doc.dump());
+    if (!db.insert_one({"idp", "idp_pending_auth"}, doc).ok())
+      return server_error();
 
     sso::SsoHttpResult r;
     r.status     = 302;
@@ -160,7 +170,7 @@ sso::SsoHttpResult authorize(
 
   // ── session valid → mint code, redirect to RP ──────────────────────────
   const std::string code = sso::random_token(32);
-  nlohmann::json code_doc = {
+  const ds::Document code_doc{
       {"_id",                   code},
       {"client_id",             client_id},
       {"user_sub",              ctx.accountCode},
@@ -174,7 +184,8 @@ sso::SsoHttpResult authorize(
       {"code_challenge_method", chal_method},
       {"expiresAt",             now + kCodeMaxAgeSec},
   };
-  db.create_document("idp", "idp_codes", code_doc.dump());
+  if (!db.insert_one({"idp", "idp_codes"}, code_doc).ok())
+    return server_error();
 
   std::ostringstream loc;
   loc << redirect_uri

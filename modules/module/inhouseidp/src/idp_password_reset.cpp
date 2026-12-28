@@ -7,7 +7,8 @@
 #include "idp_password_hasher.hpp"
 #include "idp_session.hpp"
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_util.hpp"  // sso::random_token
 
 namespace idp {
@@ -36,19 +37,17 @@ sso::SsoHttpResult error_response(int status, const std::string &error,
   return r;
 }
 
-std::string look_up_account_raw(IMongodbClient &db,
-                                  const std::string &email,
-                                  const std::string &account_code) {
+ds::Result<ds::Document> look_up_account(ds::IDataStore &db,
+                                         const std::string &email,
+                                         const std::string &account_code) {
+  const ds::Collection accounts{"idp", kAccountColl};
+  const ds::Fields fields{{"email", "accountCode"}, {}};
   // Email wins when both are present (matches what the design says).
-  if (!email.empty()) {
-    const nlohmann::json q = {{"email", email}};
-    return db.get_document(kAccountColl, q.dump(), "{}");
-  }
-  if (!account_code.empty()) {
-    const nlohmann::json q = {{"accountCode", account_code}};
-    return db.get_document(kAccountColl, q.dump(), "{}");
-  }
-  return {};
+  return db.find_one(accounts,
+                     email.empty()
+                         ? ds::Filter{}.equals("accountCode", account_code)
+                         : ds::Filter{}.equals("email", email),
+                     fields);
 }
 
 std::string build_reset_email_body(const std::string &portal_base,
@@ -71,7 +70,7 @@ std::string build_reset_email_body(const std::string &portal_base,
 sso::SsoHttpResult reset_request(
     const std::string &email,
     const std::string &account_code,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IEmailSender &email_sender,
     sso::IClock &clock,
     const PasswordResetConfig &cfg) {
@@ -83,24 +82,14 @@ sso::SsoHttpResult reset_request(
 
   // Look up the account. We DO NOT report whether it exists or not —
   // both branches return the same 200 to defeat enumeration.
-  const std::string acct_raw = look_up_account_raw(db, email, account_code);
-  if (acct_raw.empty()) {
+  const auto acct = look_up_account(db, email, account_code);
+  if (!acct.ok()) {
+    // Trouble looking up is reported the same way, for the same reason.
     return ok_empty();
   }
 
-  nlohmann::json acct;
-  try {
-    acct = nlohmann::json::parse(acct_raw);
-  } catch (const std::exception &) {
-    // Don't surface internal trouble to the caller — same enumeration
-    // logic applies. Return 200 silently.
-    return ok_empty();
-  }
-
-  const std::string account_email =
-      acct.value("email", std::string{});
-  const std::string acct_code =
-      acct.value("accountCode", std::string{});
+  const std::string account_email = sso::text(acct.value, "email");
+  const std::string acct_code     = sso::text(acct.value, "accountCode");
   if (account_email.empty() || acct_code.empty()) {
     return ok_empty();
   }
@@ -108,14 +97,16 @@ sso::SsoHttpResult reset_request(
   // Mint and persist the token.
   const std::int64_t now   = clock.now_unix();
   const std::string token  = sso::random_token(32);
-  nlohmann::json token_doc = {
+  const ds::Document token_doc{
       {"_id",         token},
       {"accountCode", acct_code},
       {"email",       account_email},
       {"createdAt",   now},
       {"expiresAt",   now + cfg.token_ttl_sec},
   };
-  db.create_document("idp", kResetTokenColl, token_doc.dump());
+  if (!db.insert_one({"idp", kResetTokenColl}, token_doc).ok()) {
+    return ok_empty();  // a link that cannot work is not sent
+  }
 
   // Send the email. (We don't gate the 200 on accept — the email
   // pipeline may be async; gating would leak information about
@@ -131,7 +122,7 @@ sso::SsoHttpResult reset_request(
 sso::SsoHttpResult reset_confirm(
     const std::string &token,
     const std::string &new_password,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IPasswordHasher &hasher,
     IdpSessionManager &sessions,
     sso::IClock &clock,
@@ -148,45 +139,43 @@ sso::SsoHttpResult reset_confirm(
   }
 
   // Look up the reset token.
-  const nlohmann::json q = {{"_id", token}};
-  const std::string raw  = db.get_document(kResetTokenColl, q.dump(), "{}");
-  if (raw.empty()) {
+  const ds::Collection tokens{"idp", kResetTokenColl};
+  const auto this_token = ds::Filter{}.equals("_id", token);
+  const auto found = db.find_one(tokens, this_token);
+  if (found.status == ds::Status::NotFound) {
     return error_response(400, "invalid_token", "unknown or used token");
   }
-  nlohmann::json tok_doc;
-  try {
-    tok_doc = nlohmann::json::parse(raw);
-  } catch (const std::exception &) {
-    return error_response(400, "invalid_token", "malformed token doc");
+  if (!found.ok()) {
+    return error_response(500, "server_error", "database unavailable");
   }
+  const ds::Document &tok_doc = found.value;
 
   const std::int64_t now = clock.now_unix();
-  if (tok_doc.value("expiresAt", std::int64_t{0}) <= now) {
+  if (sso::number(tok_doc, "expiresAt") <= now) {
     return error_response(400, "invalid_token", "token expired");
   }
 
   const std::string acct_code =
-      tok_doc.value("accountCode", std::string{});
+      sso::text(tok_doc, "accountCode");
   if (acct_code.empty()) {
     return error_response(400, "invalid_token", "token missing accountCode");
   }
 
   // Update the account's password hash.
   const std::string new_hash = hasher.hash(new_password);
-  const nlohmann::json acct_filter = {{"accountCode", acct_code}};
-  const nlohmann::json acct_update = {
-      {"$set", {{"passwordHash", new_hash},
-                {"passwordUpdatedAt", now}}},
-  };
-  if (!db.update_collection(kAccountColl,
-                              acct_filter.dump(),
-                              acct_update.dump())) {
+  const auto updated = db.update(
+      {"idp", kAccountColl}, ds::Filter{}.equals("accountCode", acct_code),
+      ds::Change{}.set("passwordHash", new_hash).set("passwordUpdatedAt", now));
+  if (!updated.ok()) {
+    return error_response(500, "server_error", "database unavailable");
+  }
+  if (updated.value == 0) {
     return error_response(400, "invalid_token", "account no longer exists");
   }
 
   // Burn the token (one-time use). Best effort — even if delete returns
   // false (already gone) the update above is what protects.
-  db.delete_document(kResetTokenColl, q.dump());
+  db.remove(tokens, this_token);
 
   // Revoke every live IdP session for the account so they must re-login
   // with the new password.

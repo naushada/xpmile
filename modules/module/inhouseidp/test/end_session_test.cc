@@ -17,6 +17,8 @@
 
 #include "../../datastore/test/memory_store.hpp"
 
+#include "../../datastore/test/json_doc.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -25,46 +27,8 @@ public:
   std::int64_t now_unix() const override { return now; }
 };
 
-class MockMongodbClient : public IMongodbClient {
-public:
-  struct DeleteCall { std::string coll, doc; };
-  std::vector<DeleteCall> deletes;
 
-  std::string canned_get_documents;
-  std::string database;
-
-  const std::string &get_database() const override { return database; }
-  std::string get_documents(const std::string &, const std::string &,
-                             const std::string &) override {
-    return canned_get_documents;
-  }
-  bool delete_document(const std::string &coll, const std::string &doc) override {
-    deletes.push_back({coll, doc});
-    return true;
-  }
-
-  // ── stubs ───────────────────────────────────────────────────────────────
-  std::string create_document(const std::string &, const std::string &,
-                              const std::string &) override { return {}; }
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override { return 0; }
-  bool update_collection(const std::string &, const std::string &,
-                         const std::string &) override { return false; }
-  std::int32_t update_bulk_document(const std::string &,
-                                    const std::vector<std::string> &,
-                                    const std::vector<std::string> &) override { return 0; }
-  std::string get_document(const std::string &, const std::string &,
-                            const std::string &) override { return {}; }
-  std::string get_documents(const std::string &, const std::string &) override { return {}; }
-  std::string next_awbno(const std::string & = "AWB") override { return {}; }
-  std::string store_file(const std::string &, const std::string &,
-                          const std::vector<std::uint8_t> &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file(const std::string &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override { return {}; }
-  bool delete_file(const std::string &) override { return false; }
-};
-
-idp::IdpClientRegistry registry_with_post_logout(MockMongodbClient &db,
+idp::IdpClientRegistry registry_with_post_logout(ds::test::MemoryStore &db,
                                                     const std::string &uri) {
   nlohmann::json arr = nlohmann::json::array();
   arr.push_back({
@@ -73,7 +37,7 @@ idp::IdpClientRegistry registry_with_post_logout(MockMongodbClient &db,
       {"redirectUris",           {"https://marvel.app/cb"}},
       {"postLogoutRedirectUris", {uri}},
   });
-  db.canned_get_documents = arr.dump();
+  db.at("idp.idp_clients") = ds::test::rows(arr);
   idp::IdpClientRegistry reg;
   reg.reload(db);
   return reg;
@@ -82,7 +46,7 @@ idp::IdpClientRegistry registry_with_post_logout(MockMongodbClient &db,
 } // namespace
 
 TEST(IdpEndSession, DeletesIdpSession_AndRedirectsTo_PostLogout) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
   ds::test::MemoryStore store;
@@ -105,7 +69,7 @@ TEST(IdpEndSession, DeletesIdpSession_AndRedirectsTo_PostLogout) {
 }
 
 TEST(IdpEndSession, UnregisteredPostLogoutUri_Returns_400) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
   ds::test::MemoryStore store;
@@ -121,7 +85,7 @@ TEST(IdpEndSession, UnregisteredPostLogoutUri_Returns_400) {
 }
 
 TEST(IdpEndSession, NoCookie_StillReturns_302_AndExpiresCookie) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
   ds::test::MemoryStore store;
@@ -140,7 +104,7 @@ TEST(IdpEndSession, NoCookie_StillReturns_302_AndExpiresCookie) {
 }
 
 TEST(IdpEndSession, NoPostLogoutUri_DefaultsTo_Login) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
   ds::test::MemoryStore store;
@@ -152,7 +116,7 @@ TEST(IdpEndSession, NoPostLogoutUri_DefaultsTo_Login) {
 }
 
 TEST(IdpEndSession, PostLogoutWithoutClientId_Returns_400) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
   ds::test::MemoryStore store;

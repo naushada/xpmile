@@ -11,7 +11,8 @@
 #include <openssl/rsa.h>
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_util.hpp"  // sso::base64url_encode
 
 namespace idp {
@@ -93,48 +94,27 @@ std::string jwks_from_keys(const std::vector<SigningKeyView> &keys,
 
 namespace {
 
-std::vector<SigningKeyView> load_keys_from_collection(IMongodbClient &db) {
-  // Project only fields we need; never read privateKeyPem here — JWKS is
-  // public-only. Exclude _id (Vaadin writes a Mongo ObjectId() there —
-  // canonical JSON serialises that as `{"$oid": "..."}`, an object —
-  // and an earlier version of this code mistakenly used `_id` AS the
-  // kid, which crashed the dyno with "type must be string, but is
-  // object" the moment a Vaadin-written key was loaded). The real kid
-  // lives in its own `kid` field per design + per Vaadin's writer.
-  const std::string projection =
-      R"({"_id":0,"kid":1,"alg":1,"publicKeyPem":1,"notAfter":1})";
-  const std::string list = db.get_documents("idp_signing_keys",
-                                              /*query=*/std::string{},
-                                              projection);
+std::vector<SigningKeyView> load_keys_from_collection(ds::IDataStore &db) {
+  // Name only the public fields: privateKeyPem never leaves the store here.
+  // The kid is its own field; _id is whatever the admin console generated.
+  const auto rows =
+      db.find_many({"idp", "idp_signing_keys"}, ds::Filter::all(),
+                   {{"kid", "alg", "publicKeyPem", "notAfter"}, {}});
   std::vector<SigningKeyView> out;
-  if (list.empty()) return out;
+  if (!rows.ok()) return out;
 
-  nlohmann::json arr;
-  try {
-    arr = nlohmann::json::parse(list);
-  } catch (const std::exception &) {
-    return out;
-  }
-  if (!arr.is_array()) return out;
-
-  for (const auto &row : arr) {
-    if (!row.is_object()) continue;
+  for (const auto &row : rows.value) {
     SigningKeyView v;
-    v.kid          = row.value("kid", std::string{});
-    v.alg          = row.value("alg", std::string{"RS256"});
-    v.publicKeyPem = row.value("publicKeyPem", std::string{});
-    // notAfter may be a Mongo Extended JSON date object or a plain epoch.
-    if (row.contains("notAfter")) {
-      const auto &na = row["notAfter"];
-      if (na.is_number_integer())       v.notAfter = na.get<std::int64_t>();
-      else if (na.is_object() && na.contains("$date")) {
-        // Canonical Extended JSON {"$date":{"$numberLong":"..."}} OR
-        // legacy {"$date":<int>}; handle both.
-        const auto &d = na["$date"];
-        if (d.is_number_integer())  v.notAfter = d.get<std::int64_t>() / 1000;
-        else if (d.is_object() && d.contains("$numberLong"))
-          v.notAfter = std::stoll(d["$numberLong"].get<std::string>()) / 1000;
-      }
+    v.kid          = sso::text(row, "kid");
+    v.alg          = row.count("alg") ? sso::text(row, "alg") : "RS256";
+    v.publicKeyPem = sso::text(row, "publicKeyPem");
+    // notAfter is epoch seconds, or a date.
+    const auto na = row.find("notAfter");
+    if (na != row.end()) {
+      if (const auto *n = std::get_if<std::int64_t>(&na->second.v))
+        v.notAfter = *n;
+      else if (const auto *t = std::get_if<ds::Timestamp>(&na->second.v))
+        v.notAfter = t->ms / 1000;
     }
     out.push_back(std::move(v));
   }
@@ -143,7 +123,7 @@ std::vector<SigningKeyView> load_keys_from_collection(IMongodbClient &db) {
 
 } // namespace
 
-sso::SsoHttpResult handle_idp_jwks_GET(IMongodbClient &db, std::int64_t now) {
+sso::SsoHttpResult handle_idp_jwks_GET(ds::IDataStore &db, std::int64_t now) {
   sso::SsoHttpResult r;
   r.status       = 200;
   r.content_type = "application/json";

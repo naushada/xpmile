@@ -4,7 +4,8 @@
 #include "idp_cookie.hpp"
 #include "idp_session.hpp"
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 
 namespace idp {
 
@@ -31,7 +32,7 @@ sso::SsoHttpResult error_response(int status, const std::string &msg) {
 sso::SsoHttpResult end_session(
     const std::map<std::string, std::string> &query,
     const std::string &cookie_header,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IdpClientRegistry &registry,
     IdpSessionManager &sessions) {
 

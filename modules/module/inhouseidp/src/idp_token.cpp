@@ -5,7 +5,8 @@
 
 #include "json.hpp"
 #include "jwt_signer.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_oidc.hpp"   // sso::code_challenge (PKCE S256)
 #include "sso_util.hpp"   // sso::random_token, sso::base64url_encode
 
@@ -50,7 +51,7 @@ std::string make_to_sign(const nlohmann::json &header,
 
 sso::SsoHttpResult token(
     const std::map<std::string, std::string> &form,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IJwtSigner &signer,
     const std::string &issuer,
     sso::IClock &clock) {
@@ -73,33 +74,30 @@ sso::SsoHttpResult token(
   if (redirect_uri.empty())  return error_response(400, "invalid_request", "missing redirect_uri");
 
   // ── look up the code ──────────────────────────────────────────────────
-  const nlohmann::json code_query = {{"_id", code}};
-  const std::string code_raw =
-      db.get_document("idp_codes", code_query.dump(), "{}");
-  if (code_raw.empty()) {
+  const ds::Collection codes{"idp", "idp_codes"};
+  const auto found = db.find_one(codes, ds::Filter{}.equals("_id", code));
+  if (found.status == ds::Status::NotFound) {
     return error_response(400, "invalid_grant", "code not found");
   }
-  nlohmann::json code_doc;
-  try {
-    code_doc = nlohmann::json::parse(code_raw);
-  } catch (const std::exception &) {
-    return error_response(500, "server_error", "malformed code doc");
+  if (!found.ok()) {
+    return error_response(500, "server_error", "code lookup failed");
   }
+  const ds::Document &code_doc = found.value;
 
   const std::int64_t now = clock.now_unix();
-  if (code_doc.value("expiresAt", std::int64_t{0}) <= now) {
+  if (sso::number(code_doc, "expiresAt") <= now) {
     return error_response(400, "invalid_grant", "code expired");
   }
-  if (code_doc.value("client_id", std::string{}) != client_id) {
+  if (sso::text(code_doc, "client_id") != client_id) {
     return error_response(400, "invalid_grant", "client_id mismatch");
   }
-  if (code_doc.value("redirect_uri", std::string{}) != redirect_uri) {
+  if (sso::text(code_doc, "redirect_uri") != redirect_uri) {
     return error_response(400, "invalid_grant", "redirect_uri mismatch");
   }
 
   // PKCE: S256(verifier) must equal stored challenge.
   const std::string stored_challenge =
-      code_doc.value("code_challenge", std::string{});
+      sso::text(code_doc, "code_challenge");
   const std::string computed_challenge = sso::code_challenge(code_verifier);
   if (stored_challenge.empty() || stored_challenge != computed_challenge) {
     return error_response(400, "invalid_grant",
@@ -107,18 +105,9 @@ sso::SsoHttpResult token(
   }
 
   // ── atomic claim ──────────────────────────────────────────────────────
-  // Filter requires `consumed` to NOT exist; $set marks it true. If the
-  // update modifies 0 docs, someone else won the race → 400 invalid_grant.
-  const nlohmann::json claim_filter = {
-      {"_id", code},
-      {"consumed", {{"$exists", false}}},
-  };
-  const nlohmann::json claim_update = {
-      {"$set", {{"consumed", true}}},
-  };
-  if (!db.update_collection("idp_codes",
-                              claim_filter.dump(),
-                              claim_update.dump())) {
+  // Only one caller can set `consumed`; everyone else lost the race.
+  const auto claim = db.claim_once(codes, code);
+  if (!claim.ok() || !claim.value) {
     return error_response(400, "invalid_grant", "code already used");
   }
 
@@ -138,15 +127,15 @@ sso::SsoHttpResult token(
   };
   nlohmann::json payload = {
       {"iss", issuer},
-      {"sub", code_doc.value("user_sub", std::string{})},
+      {"sub", sso::text(code_doc, "user_sub")},
       {"aud", client_id},
       {"exp", now + kIdTokenTtlSec},
       {"iat", now},
   };
-  if (auto v = code_doc.value("nonce",      std::string{}); !v.empty()) payload["nonce"] = v;
-  if (auto v = code_doc.value("user_email", std::string{}); !v.empty()) payload["email"] = v;
-  if (auto v = code_doc.value("user_name",  std::string{}); !v.empty()) payload["name"]  = v;
-  if (auto v = code_doc.value("user_role",  std::string{}); !v.empty()) payload["role"]  = v;
+  if (auto v = sso::text(code_doc, "nonce"); !v.empty()) payload["nonce"] = v;
+  if (auto v = sso::text(code_doc, "user_email"); !v.empty()) payload["email"] = v;
+  if (auto v = sso::text(code_doc, "user_name"); !v.empty()) payload["name"]  = v;
+  if (auto v = sso::text(code_doc, "user_role"); !v.empty()) payload["role"]  = v;
 
   // First sign — resolves "current" → real kid.
   std::string to_sign = make_to_sign(header, payload);
@@ -172,17 +161,19 @@ sso::SsoHttpResult token(
 
   // ── access_token (opaque, stored for /userinfo lookup) ────────────────
   const std::string access_token = sso::random_token(32);
-  nlohmann::json at_doc = {
+  const ds::Document at_doc{
       {"_id",         access_token},
       {"client_id",   client_id},
-      {"sub",         code_doc.value("user_sub",   std::string{})},
-      {"email",       code_doc.value("user_email", std::string{})},
-      {"name",        code_doc.value("user_name",  std::string{})},
-      {"role",        code_doc.value("user_role",  std::string{})},
-      {"scope",       code_doc.value("scope",      std::string{})},
+      {"sub",         sso::text(code_doc, "user_sub")},
+      {"email",       sso::text(code_doc, "user_email")},
+      {"name",        sso::text(code_doc, "user_name")},
+      {"role",        sso::text(code_doc, "user_role")},
+      {"scope",       sso::text(code_doc, "scope")},
       {"expiresAt",   now + kAccessTokenTtlSec},
   };
-  db.create_document("idp", "idp_access_tokens", at_doc.dump());
+  if (!db.insert_one({"idp", "idp_access_tokens"}, at_doc).ok()) {
+    return error_response(500, "server_error", "could not store the token");
+  }
 
   // ── response ──────────────────────────────────────────────────────────
   nlohmann::json body = {
@@ -190,7 +181,7 @@ sso::SsoHttpResult token(
       {"token_type",   "Bearer"},
       {"expires_in",   kAccessTokenTtlSec},
       {"id_token",     id_token},
-      {"scope",        code_doc.value("scope", std::string{})},
+      {"scope",        sso::text(code_doc, "scope")},
   };
   sso::SsoHttpResult r;
   r.status       = 200;

@@ -4,7 +4,8 @@
 #include <string>
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 
 namespace idp {
 
@@ -42,38 +43,31 @@ std::string extract_bearer(const std::string &header) {
 } // namespace
 
 sso::SsoHttpResult userinfo(const std::string &authorization_header,
-                              IMongodbClient &db,
+                              ds::IDataStore &db,
                               sso::IClock &clock) {
   const std::string token = extract_bearer(authorization_header);
   if (token.empty()) {
     return unauthorized("missing or malformed Authorization: Bearer ...");
   }
 
-  const nlohmann::json query = {{"_id", token}};
-  const std::string raw =
-      db.get_document("idp_access_tokens", query.dump(), "{}");
-  if (raw.empty()) {
+  const auto found = db.find_one({"idp", "idp_access_tokens"},
+                                 ds::Filter{}.equals("_id", token));
+  if (!found.ok()) {
     return unauthorized("unknown access_token");
   }
-
-  nlohmann::json doc;
-  try {
-    doc = nlohmann::json::parse(raw);
-  } catch (const std::exception &) {
-    return unauthorized("malformed access_token record");
-  }
+  const ds::Document &doc = found.value;
 
   const std::int64_t now = clock.now_unix();
-  if (doc.value("expiresAt", std::int64_t{0}) <= now) {
+  if (sso::number(doc, "expiresAt") <= now) {
     return unauthorized("access_token expired");
   }
 
   nlohmann::json claims = {
-      {"sub",   doc.value("sub",   std::string{})},
+      {"sub",   sso::text(doc, "sub")},
   };
-  if (auto v = doc.value("email", std::string{}); !v.empty()) claims["email"] = v;
-  if (auto v = doc.value("name",  std::string{}); !v.empty()) claims["name"]  = v;
-  if (auto v = doc.value("role",  std::string{}); !v.empty()) claims["role"]  = v;
+  if (auto v = sso::text(doc, "email"); !v.empty()) claims["email"] = v;
+  if (auto v = sso::text(doc, "name"); !v.empty()) claims["name"]  = v;
+  if (auto v = sso::text(doc, "role"); !v.empty()) claims["role"]  = v;
 
   sso::SsoHttpResult r;
   r.status       = 200;

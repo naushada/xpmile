@@ -2,7 +2,7 @@
 //
 // Tests for jwks_from_keys + the JWKS HTTP endpoint adapter (Phase C).
 // Mostly pure-function tests; the endpoint adapter is exercised against
-// the same MockMongodbClient pattern used by other in-house IdP tests.
+// the same ds::test::MemoryStore pattern used by other in-house IdP tests.
 
 #include <cstdint>
 #include <fstream>
@@ -18,6 +18,10 @@
 #include "mongodbc.hpp"
 #include "sso_util.hpp"
 
+#include "../../datastore/test/memory_store.hpp"
+
+#include "../../datastore/test/json_doc.hpp"
+
 namespace {
 
 std::string read_file(const char *path) {
@@ -31,38 +35,6 @@ std::string read_file(const char *path) {
   return ss.str();
 }
 
-class MockMongodbClient : public IMongodbClient {
-public:
-  std::string canned_get_documents;
-  std::string database;
-
-  const std::string &get_database() const override { return database; }
-  std::string get_documents(const std::string &, const std::string &,
-                             const std::string &) override {
-    return canned_get_documents;
-  }
-
-  // Stubs.
-  std::string create_document(const std::string &, const std::string &,
-                              const std::string &) override { return {}; }
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override { return 0; }
-  bool update_collection(const std::string &, const std::string &,
-                         const std::string &) override { return false; }
-  std::int32_t update_bulk_document(const std::string &,
-                                    const std::vector<std::string> &,
-                                    const std::vector<std::string> &) override { return 0; }
-  bool delete_document(const std::string &, const std::string &) override { return false; }
-  std::string get_document(const std::string &, const std::string &,
-                            const std::string &) override { return {}; }
-  std::string get_documents(const std::string &, const std::string &) override { return {}; }
-  std::string next_awbno(const std::string & = "AWB") override { return {}; }
-  std::string store_file(const std::string &, const std::string &,
-                          const std::vector<std::uint8_t> &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file(const std::string &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override { return {}; }
-  bool delete_file(const std::string &) override { return false; }
-};
 
 } // namespace
 
@@ -155,9 +127,8 @@ TEST(Jwks, SkipsKeysWithMalformedPem) {
 // ── handle_idp_jwks_GET ──────────────────────────────────────────────────────
 
 TEST(IdpJwksEndpoint, ReturnsJsonContentType_And200) {
-  MockMongodbClient db;
-  db.canned_get_documents = "[]";
-  auto r = idp::handle_idp_jwks_GET(db, /*now=*/0);
+  ds::test::MemoryStore db;
+    auto r = idp::handle_idp_jwks_GET(db, /*now=*/0);
   EXPECT_EQ(r.status, 200);
   EXPECT_EQ(r.content_type, "application/json");
   EXPECT_EQ(nlohmann::json::parse(r.body)["keys"].size(), 0u);
@@ -171,14 +142,14 @@ TEST(IdpJwksEndpoint, AssemblesKeysFromCollection) {
   // wrongly used `_id` as the kid; that hid the crash Vaadin keys hit
   // in production.
   const std::string pub = read_file(IDP_TEST_PUB_KEY_PATH);
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json arr = nlohmann::json::array();
   arr.push_back({
       {"kid",          "kid-1"},     // domain kid — what JWKS publishes
       {"alg",          "RS256"},
       {"publicKeyPem", pub}
   });
-  db.canned_get_documents = arr.dump();
+  db.at("idp.idp_signing_keys") = ds::test::rows(arr);
 
   auto r = idp::handle_idp_jwks_GET(db, /*now=*/0);
   EXPECT_EQ(r.status, 200);
@@ -198,7 +169,7 @@ TEST(IdpJwksEndpoint, AssemblesKeysFromCollection) {
 // key landed.
 TEST(IdpJwksEndpoint, DoesNotCrashOnObjectIdInId) {
   const std::string pub = read_file(IDP_TEST_PUB_KEY_PATH);
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   nlohmann::json arr = nlohmann::json::array();
   arr.push_back({
       {"_id",          {{"$oid", "6a1297a9d1fd7b0d808e611d"}}},  // ObjectId, the offender
@@ -206,7 +177,7 @@ TEST(IdpJwksEndpoint, DoesNotCrashOnObjectIdInId) {
       {"alg",          "RS256"},
       {"publicKeyPem", pub}
   });
-  db.canned_get_documents = arr.dump();
+  db.at("idp.idp_signing_keys") = ds::test::rows(arr);
 
   // Must NOT throw; the projection now drops `_id` so the reader
   // never even sees the object form — and even if it did, it reads
@@ -216,4 +187,23 @@ TEST(IdpJwksEndpoint, DoesNotCrashOnObjectIdInId) {
   auto j = nlohmann::json::parse(r.body);
   ASSERT_EQ(j["keys"].size(), 1u);
   EXPECT_EQ(j["keys"][0]["kid"], "k-8736d197");
+}
+
+TEST(IdpJwksEndpoint, ExpiryStoredAsDateOrNumber_DropsExpiredKeys) {
+  const std::string pub = read_file(IDP_TEST_PUB_KEY_PATH);
+  ds::test::MemoryStore db;
+  const auto key = [&](const std::string &kid, ds::Value not_after) {
+    return ds::Document{{"kid", kid}, {"alg", "RS256"}, {"publicKeyPem", pub},
+                        {"notAfter", std::move(not_after)}};
+  };
+  db.at("idp.idp_signing_keys") = {
+      key("old-date", ds::Timestamp{1000 * 1000}),
+      key("old-number", std::int64_t{1000}),
+      key("new-date", ds::Timestamp{9000 * 1000}),
+      key("never", std::int64_t{0})};
+  const auto r = idp::handle_idp_jwks_GET(db, /*now=*/5000);
+  const auto keys = nlohmann::json::parse(r.body)["keys"];
+  ASSERT_EQ(keys.size(), 2u);
+  EXPECT_EQ(keys[0]["kid"], "new-date");
+  EXPECT_EQ(keys[1]["kid"], "never");
 }

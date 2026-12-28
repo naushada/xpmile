@@ -5,14 +5,16 @@
 #include <string>
 #include <vector>
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_client_registry.hpp
  * @brief Registered OIDC relying-party clients for the in-house IdP
  *        (docs/design/inhouse-idp/inhouse-idp-design.md §3 — /authorize).
  *
- * Loaded from idp.idp_clients (via IMongodbClient::get_documents on the
+ * Loaded from idp.idp_clients (via ds::IDataStore::find_many on the
  * idp uniservice's proxy). One row per registered client. v1 ships with
  * a single registered client — `xpmile-spa` — pre-seeded via the
  * IdpClientsView Vaadin admin (Phase J).
@@ -38,10 +40,9 @@ class IdpClientRegistry {
 public:
   static constexpr const char *kColl = "idp_clients";
 
-  /// Replace the in-memory cache with the contents of `idp.idp_clients`.
-  /// Returns the number of valid clients loaded. A malformed document is
-  /// logged and skipped (no exception escapes).
-  std::int32_t reload(IMongodbClient &db);
+  /// Replace the list with what is stored. Returns how many clients were
+  /// loaded, or -1 (list unchanged) if the database could not be read.
+  std::int32_t reload(ds::IDataStore &db);
 
   /// Find a registered client by id; nullptr when absent.
   const IdpClient *find(const std::string &client_id) const;

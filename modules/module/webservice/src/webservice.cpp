@@ -2070,10 +2070,16 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     res = idp::handle_idp_discovery_GET(issuer);
 
   } else if (method == "GET" && uri == "/api/v1/idp/jwks") {
+    if (!data_store()) {
+      json err = {{"status", "failure"},
+                  {"cause", "IdP not available — server not started"},
+                  {"error", 500}};
+      return build_responseERROR(err.dump(), "500 Internal Server Error");
+    }
     // SystemClock here, not the WebServer's — the JWKS handler uses `now`
     // purely to filter notAfter-expired keys, so per-request clock is fine.
     sso::SystemClock clock;
-    res = idp::handle_idp_jwks_GET(dbInst, clock.now_unix());
+    res = idp::handle_idp_jwks_GET(*data_store(), clock.now_unix());
 
   } else if (method == "GET" && uri == "/api/v1/idp/authorize") {
     if (!m_parent) {
@@ -2095,11 +2101,17 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
       if (!v.empty()) q[k] = std::move(v);
     }
     res = idp::authorize(q, http.get_element("cookie"),
-                          dbInst, reg, sm, clock);
+                          *data_store(), reg, sm, clock);
 
   } else if (method == "GET" && uri == "/api/v1/idp/userinfo") {
+    if (!data_store()) {
+      json err = {{"status", "failure"},
+                  {"cause", "IdP not available — server not started"},
+                  {"error", 500}};
+      return build_responseERROR(err.dump(), "500 Internal Server Error");
+    }
     sso::SystemClock clock;
-    res = idp::userinfo(http.get_element("authorization"), dbInst, clock);
+    res = idp::userinfo(http.get_element("authorization"), *data_store(), clock);
 
   } else if (method == "POST" && uri == "/api/v1/idp/end_session") {
     if (!m_parent) {
@@ -2117,7 +2129,7 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
       if (!v.empty()) q[k] = std::move(v);
     }
     res = idp::end_session(q, http.get_element("cookie"),
-                            dbInst, reg, sm);
+                            *data_store(), reg, sm);
 
   } else if (method == "POST" && uri == "/api/v1/idp/login") {
     if (!data_store()) {
@@ -2135,7 +2147,7 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     res = idp::login(sso_form_field(body, "user"),
                        sso_form_field(body, "password"),
                        http.get_element("cookie"),
-                       dbInst, sm, verifier, clock);
+                       *data_store(), sm, verifier, clock);
 
   } else if (method == "POST" && uri == "/api/v1/idp/token") {
     // /token signs the id_token via WsdbJwtSigner → wsdbagent
@@ -2158,9 +2170,15 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     }
     sso::SystemClock clock;
     idp::WsdbJwtSigner signer(*m_parent->wsDbServer());
-    res = idp::token(form, dbInst, signer, issuer, clock);
+    res = idp::token(form, *data_store(), signer, issuer, clock);
 
   } else if (method == "POST" && uri == "/api/v1/idp/password/reset_request") {
+    if (!data_store()) {
+      json err = {{"status", "failure"},
+                  {"cause", "IdP not available — server not started"},
+                  {"error", 500}};
+      return build_responseERROR(err.dump(), "500 Internal Server Error");
+    }
     // Body shape: application/x-www-form-urlencoded with `email`
     // (preferred) or `accountCode`. ALWAYS returns 200 — no
     // enumeration of which addresses exist.
@@ -2172,7 +2190,7 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     cfg.from_address    = std::getenv("SMTP_FROM_EMAIL") ? std::getenv("SMTP_FROM_EMAIL") : "";
     res = idp::reset_request(sso_form_field(body, "email"),
                                sso_form_field(body, "accountCode"),
-                               dbInst, sender, clock, cfg);
+                               *data_store(), sender, clock, cfg);
 
   } else if (method == "POST" && uri == "/api/v1/idp/password/reset_confirm") {
     if (!data_store()) {
@@ -2189,7 +2207,7 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     cfg.portal_base_url = issuer;
     res = idp::reset_confirm(sso_form_field(body, "token"),
                                sso_form_field(body, "new_password"),
-                               dbInst, hasher, sm, clock, cfg);
+                               *data_store(), hasher, sm, clock, cfg);
 
   } else if (method == "POST" && !uri.compare(0, 24, "/api/v1/idp/password/")) { routed = false; }
   else                                                                  { routed = false; }
@@ -2526,7 +2544,9 @@ void WebServer::reload_idp() {
   // critical section to a single move and lets the previous snapshot remain
   // readable from concurrent handlers all the way through.
   idp::IdpClientRegistry next;
-  const std::int32_t loaded = next.reload(*mMongodbc);
+  const std::int32_t loaded = next.reload(*m_store);
+  if (loaded < 0)
+    return; // unreadable: keep the last good list
   {
     std::lock_guard<std::mutex> guard(m_idpMutex);
     m_idpClientRegistry = std::move(next);

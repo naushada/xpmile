@@ -6,7 +6,9 @@
 
 #include "sso_endpoints.hpp"  // sso::SsoHttpResult
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_end_session.hpp
@@ -25,7 +27,7 @@ class IdpSessionManager;
 sso::SsoHttpResult end_session(
     const std::map<std::string, std::string> &query,
     const std::string &cookie_header,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IdpClientRegistry &registry,
     IdpSessionManager &sessions);
 

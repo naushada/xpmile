@@ -7,7 +7,9 @@
 #include "sso_endpoints.hpp"  // sso::SsoHttpResult
 #include "sso_session.hpp"     // sso::IClock
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_authorize.hpp
@@ -32,7 +34,7 @@ class IdpSessionManager;
 sso::SsoHttpResult authorize(
     const std::map<std::string, std::string> &query,
     const std::string &cookie_header,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IdpClientRegistry &registry,
     IdpSessionManager &sessions,
     sso::IClock &clock);
