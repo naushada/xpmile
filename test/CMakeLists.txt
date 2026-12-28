@@ -124,7 +124,10 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/runcpull/test/cli_test.cc"
     "../modules/module/mongodb/test/mongodbc_test.cc"
     "../modules/module/mongodb/src/mongo_store.cpp"
-    "../modules/module/datastore/test/mongo_translation_test.cc")
+    "../modules/module/datastore/test/mongo_translation_test.cc"
+    "../modules/module/datastore/src/wire.cpp"
+    "../modules/module/wsdbproxy/src/ws_store.cpp"
+    "../modules/module/datastore/test/wire_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that
@@ -179,6 +182,9 @@ gtest_discover_tests(offtarget)
 add_executable(offtarget-db
     ../modules/module/mongodb/src/mongodbc.cpp
     ../modules/module/mongodb/src/mongo_store.cpp
+    ../modules/module/wsdbproxy/src/dbproto.cpp
+    ../modules/module/wsdbproxy/src/ws_store.cpp
+    ../modules/module/datastore/src/wire.cpp
     ../modules/module/datastore/test/datastore_suite_test.cc)
 target_link_libraries(offtarget-db
     gtest_main gtest pthread bsoncxx mongocxx ACE ssl crypto)

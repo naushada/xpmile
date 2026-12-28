@@ -15,6 +15,11 @@ std::optional<bsoncxx::document::value> mongo_filter(const Filter &f);
 /// The update document; empty if the change is empty or invalid.
 std::optional<bsoncxx::document::value> mongo_update(const Change &c);
 
+/// A document as BSON bytes, types preserved; throws if it cannot be encoded.
+std::vector<std::uint8_t> mongo_encode(const Document &d);
+/// Throws if the bytes are not one valid BSON document.
+Document mongo_decode(const std::vector<std::uint8_t> &bytes);
+
 /// IDataStore on MongoDB, over MongodbClient's connection pool.
 class MongoStore : public IDataStore {
 public:
