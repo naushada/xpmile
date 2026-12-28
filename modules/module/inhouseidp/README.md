@@ -39,13 +39,13 @@ inhouseidp/
 
 ## Test posture
 
-All 118 unit tests run inside the standard `offtarget` GTest binary against mocks behind `IMongodbClient` / `IJwtSigner` / `IEmailSender` / `IPasswordVerifier` / `IPasswordHasher`. No live MongoDB, no network. A build-time RSA-2048 keypair fixture (`test/CMakeLists.txt` → `idp_test_keys` target) drives the end-to-end `IdpToken.EndToEnd_RealRsaSign_VerifyWithJwks` test that signs a real id_token and verifies it via `sso::verify_jwt`.
+All 118 unit tests run inside the standard `offtarget` GTest binary against `ds::test::MemoryStore` and mocks behind `IJwtSigner` / `IEmailSender` / `IPasswordVerifier` / `IPasswordHasher`. No live MongoDB, no network. A build-time RSA-2048 keypair fixture (`test/CMakeLists.txt` → `idp_test_keys` target) drives the end-to-end `IdpToken.EndToEnd_RealRsaSign_VerifyWithJwks` test that signs a real id_token and verifies it via `sso::verify_jwt`.
 
 ## Adding a new endpoint
 
 Same recipe as the SSO module:
 
-1. Add the transport-agnostic logic as a free function in a new `idp_<name>.hpp` / `.cpp` pair. Take an `IMongodbClient&` + any other interface dependencies; return a `sso::SsoHttpResult` (reused from v1.0 — the contract is identical).
+1. Add the transport-agnostic logic as a free function in a new `idp_<name>.hpp` / `.cpp` pair. Take a `ds::IDataStore&` + any other interface dependencies; return a `sso::SsoHttpResult` (reused from v1.0 — the contract is identical).
 2. Add a unit test in `test/<name>_test.cc` with mock impls.
 3. Wire the route in `MicroService::handle_idp()` (`modules/module/webservice/src/webservice.cpp`).
 4. Update [`docs/design/inhouse-idp/inhouse-idp-design.md`](../../../docs/design/inhouse-idp/inhouse-idp-design.md) §3 and the *Wire adapter* table in [`codebase.md`](../../../codebase.md).

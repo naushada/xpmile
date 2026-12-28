@@ -14,7 +14,7 @@ class IDataStore;
  * @brief Registered OIDC relying-party clients for the in-house IdP
  *        (docs/design/inhouse-idp/inhouse-idp-design.md §3 — /authorize).
  *
- * Loaded from idp.idp_clients (via IMongodbClient::get_documents on the
+ * Loaded from idp.idp_clients (via ds::IDataStore::find_many on the
  * idp uniservice's proxy). One row per registered client. v1 ships with
  * a single registered client — `xpmile-spa` — pre-seeded via the
  * IdpClientsView Vaadin admin (Phase J).

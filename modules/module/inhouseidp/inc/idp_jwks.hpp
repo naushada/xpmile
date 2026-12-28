@@ -16,7 +16,7 @@ class IDataStore;
  * @brief Build and serve the JWKS document for the in-house IdP
  *        (docs/design/inhouse-idp/inhouse-idp-design.md §3).
  *
- * Reads idp.idp_signing_keys (via IMongodbClient — the idp uniservice
+ * Reads idp.idp_signing_keys (via ds::IDataStore — the idp uniservice
  * uses the WsMongodbProxy pointed at the idp database), extracts the RSA
  * public-key parameters (n, e) from each non-expired key's PEM, and emits
  * a standard `{"keys":[{kty,kid,use,alg,n,e}, …]}` JSON document.
