@@ -24,11 +24,13 @@
 #include "sso_endpoints.hpp"
 #include "wsframe.hpp"
 #include <algorithm>
+#include <bsoncxx/json.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -202,6 +204,28 @@ std::string MicroService::build_forbidden() {
       "403 Forbidden");
 }
 
+namespace {
+
+const ds::Collection kAccounts{"xpmile", "account"};
+
+/// A request body as a record; empty when it is not a JSON object. Extended
+/// JSON such as {"$date": ...} keeps its type.
+std::optional<ds::Document> document_from_json(const std::string &text) {
+  try {
+    const auto bson = bsoncxx::from_json(text);
+    const auto view = bson.view();
+    return ds::mongo_decode({view.data(), view.data() + view.length()});
+  } catch (const std::exception &) {
+    return std::nullopt;
+  }
+}
+
+ds::Filter account_filter(const std::string &code) {
+  return ds::Filter{}.equals("loginCredentials.accountCode", code);
+}
+
+} // namespace
+
 std::string MicroService::handle_DELETE(std::string &in,
                                         IMongodbClient &dbInst) {
   Http http(in);
@@ -258,7 +282,6 @@ std::string MicroService::handle_DELETE(std::string &in,
     // wipe the whole collection if the caller's filter is empty.
     if (!is_admin())
       return build_forbidden();
-    const std::string coll("account");
     const std::string accCode = http.get_element("accountCode");
     if (accCode.empty()) {
       std::string err_msg = "{\"status\":\"failure\","
@@ -267,10 +290,14 @@ std::string MicroService::handle_DELETE(std::string &in,
       return build_responseERROR(err_msg, "400 Bad Request");
     }
 
-    document = "{\"loginCredentials.accountCode\":\"" + accCode + "\"}";
-    bool rsp = dbInst.delete_document(coll, document);
+    ds::IDataStore *store = data_store();
+    if (!store)
+      return database_error();
+    const auto removed = store->remove(kAccounts, account_filter(accCode));
+    if (removed.status == ds::Status::Unavailable)
+      return database_error();
 
-    if (rsp) {
+    if (removed.ok()) {
       return build_responseOK("{\"status\":\"success\"}");
     }
     std::string err_msg = "{\"status\":\"failure\","
@@ -283,6 +310,26 @@ std::string MicroService::handle_DELETE(std::string &in,
   std::string err_message("{\"status\" : \"faiure\", \"cause\" : \"Invalid AWB "
                           "Bill No.\", \"error\" : 400}");
   return (build_responseERROR(err_message, err));
+}
+
+std::string MicroService::database_error() {
+  json err = {{"status", "failure"}, {"cause", "Database Error"}, {"error", 500}};
+  return build_responseERROR(err.dump(), "500 Internal Server Error");
+}
+
+std::string MicroService::awb_prefix(const std::string &accountCode) {
+  ds::IDataStore *store = data_store();
+  if (store && !accountCode.empty()) {
+    const auto account = store->find_one(kAccounts, account_filter(accountCode),
+                                         {{"awbPrefix"}, {}});
+    if (account.ok()) {
+      const auto it = account.value.find("awbPrefix");
+      if (it != account.value.end())
+        if (const auto *p = std::get_if<std::string>(&it->second); p && !p->empty())
+          return *p;
+    }
+  }
+  return "AWB";
 }
 
 std::int32_t MicroService::process_request(ACE_HANDLE handle, std::string &req,
@@ -456,7 +503,8 @@ std::string MicroService::handle_POST(std::string &in, IMongodbClient &dbInst) {
     return (handle_config_POST(in, dbInst));
 
   } else if (!uri.compare(0, 15, "/api/v1/account")) {
-    return (handle_account_POST(in, dbInst));
+    return data_store() ? handle_account_POST(in, *data_store())
+                        : database_error();
 
   } else if (!uri.compare(0, 17, "/api/v1/inventory")) {
     return (handle_inventory_POST(in, dbInst));
@@ -534,18 +582,7 @@ std::string MicroService::handle_shipment_POST(std::string &in,
             try {
               if (shipment.contains("senderInformation")) {
                 auto accNo = shipment["senderInformation"].value("accountNo", std::string{});
-                if (!accNo.empty()) {
-                  json af = {{"loginCredentials.accountCode", accNo}};
-                  json ap = {{"_id", false}, {"awbPrefix", true}};
-                  std::string ad = dbInst.get_document("account", af.dump(), ap.dump());
-                  if (!ad.empty()) {
-                    auto ja = json::parse(ad);
-                    if (ja.contains("awbPrefix") && ja["awbPrefix"].is_string()) {
-                      std::string p = ja["awbPrefix"].get<std::string>();
-                      if (!p.empty()) prefix = p;
-                    }
-                  }
-                }
+                prefix = awb_prefix(accNo);
               }
             } catch (...) {}
             awbno = dbInst.next_awbno(prefix);
@@ -590,18 +627,7 @@ std::string MicroService::handle_shipment_POST(std::string &in,
             try {
               if (shipment.contains("senderInformation")) {
                 auto accNo = shipment["senderInformation"].value("accountNo", std::string{});
-                if (!accNo.empty()) {
-                  json af = {{"loginCredentials.accountCode", accNo}};
-                  json ap = {{"_id", false}, {"awbPrefix", true}};
-                  std::string ad = dbInst.get_document("account", af.dump(), ap.dump());
-                  if (!ad.empty()) {
-                    auto ja = json::parse(ad);
-                    if (ja.contains("awbPrefix") && ja["awbPrefix"].is_string()) {
-                      std::string p = ja["awbPrefix"].get<std::string>();
-                      if (!p.empty()) prefix = p;
-                    }
-                  }
-                }
+                prefix = awb_prefix(accNo);
               }
             } catch (...) {}
             awbno = dbInst.next_awbno(prefix);
@@ -849,7 +875,7 @@ std::string MicroService::handle_shipment_POST(std::string &in,
 }
 
 std::string MicroService::handle_account_POST(std::string &in,
-                                              IMongodbClient &dbInst) {
+                                              ds::IDataStore &store) {
   /* Check for Query string */
   Http http(in);
   /* Action based on uri in get request */
@@ -858,14 +884,11 @@ std::string MicroService::handle_account_POST(std::string &in,
              http.uri().c_str()));
 
   if (!uri.compare("/api/v1/account/login")) {
-    return (handle_account_login_POST(in, dbInst));
+    return (handle_account_login_POST(in, store));
 
   } else if (!uri.compare("/api/v1/account/account")) {
     if (!is_admin())
       return build_forbidden();
-    std::string collectionName("account");
-    /*We need newly created account Code */
-    std::string projection("{\"_id\" : false, \"accountCode\" : true}");
     std::string content = http.body();
     // Body carries the new account's plaintext accountPassword — redact
     // before logging so credentials don't end up in dyno log streams.
@@ -892,23 +915,27 @@ std::string MicroService::handle_account_POST(std::string &in,
           // If JSON parsing fails, store the raw body unchanged
         }
 
-      std::string oid = dbInst.create_document(dbInst.get_database(),
-                                               collectionName, content);
-
-      if (oid.length()) {
-        // std::string rsp = dbInst.get_byOID(collectionName, projection, oid);
-        std::string rsp("");
-        rsp = "{\"oid\" : \"" + oid + "\"}";
-
-        return (build_responseOK(rsp));
+      const auto account = document_from_json(content);
+      if (!account) {
+        json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
+        return build_responseERROR(err.dump(), "400 Bad Request");
       }
+      const auto created = store.insert_one(kAccounts, *account);
+      if (created.ok())
+        return build_responseOK("{\"oid\" : \"" + created.value + "\"}");
+      if (created.status == ds::Status::Unavailable)
+        return database_error();
+      json err = {{"status", "failure"},
+                  {"cause", "Account Creation Failed"},
+                  {"error", 400}};
+      return build_responseERROR(err.dump(), "400 Bad Request");
     }
   }
   return (std::string());
 }
 
 std::string MicroService::handle_account_login_POST(std::string &in,
-                                                     IMongodbClient &dbInst) {
+                                                     ds::IDataStore &store) {
   Http http(in);
   std::string content = http.body();
 
@@ -934,10 +961,12 @@ std::string MicroService::handle_account_login_POST(std::string &in,
     return build_responseERROR(err.dump(), "400 Bad Request");
   }
 
-  json query    = {{"loginCredentials.accountCode", userId}};
-  json projection = {{"_id", false}};
-  std::string record =
-      dbInst.get_document("account", query.dump(), projection.dump());
+  const auto found =
+      store.find_one(kAccounts, account_filter(userId), {{}, {"_id"}});
+  if (!found.ok() && found.status != ds::Status::NotFound)
+    return database_error();
+  const std::string record =
+      found.ok() ? ds::mongo_json(found.value) : std::string();
 
   if (record.empty()) {
     json err = {{"status", "failure"}, {"cause", "Invalid Credentials"}, {"error", 401}};
@@ -945,6 +974,7 @@ std::string MicroService::handle_account_login_POST(std::string &in,
   }
 
   bool authenticated = false;
+  bool unreadable = false;
   try {
     auto account = json::parse(record);
     auto &lc = account["loginCredentials"];
@@ -961,21 +991,21 @@ std::string MicroService::handle_account_login_POST(std::string &in,
       // back via the dbproto cross-DB get_document overload — one
       // wsdbagent round trip with req.db="idp", lands in
       // idp.account on the on-prem side.
-      json idp_query      = {{"accountCode", userId}};
-      json idp_projection = {{"_id", false}};
-      std::string idp_raw = dbInst.get_document(
-          /*db=*/"idp", /*coll=*/"account",
-          idp_query.dump(), idp_projection.dump());
-      if (!idp_raw.empty()) {
-        auto idp_acct = json::parse(idp_raw);
-        if (idp_acct.contains("passwordHash") &&
-            idp_acct["passwordHash"].is_string()) {
-          authenticated = MongodbClient::verify_password(
-              password, idp_acct["passwordHash"].get<std::string>());
-        }
+      const auto moved = store.find_one(
+          {"idp", "account"}, ds::Filter{}.equals("accountCode", userId),
+          {{"passwordHash"}, {}});
+      unreadable = !moved.ok() && moved.status != ds::Status::NotFound;
+      if (moved.ok()) {
+        const auto it = moved.value.find("passwordHash");
+        if (it != moved.value.end())
+          if (const auto *hash = std::get_if<std::string>(&it->second))
+            authenticated = MongodbClient::verify_password(password, *hash);
       }
     }
   } catch (...) {}
+
+  if (unreadable)
+    return database_error();
 
   if (!authenticated) {
     json err = {{"status", "failure"}, {"cause", "Invalid Credentials"}, {"error", 401}};
@@ -1002,10 +1032,7 @@ std::string MicroService::handle_account_login_POST(std::string &in,
     // A local SessionManager is fine here: create_session only writes the
     // session document — it touches no shared cache state.
     sso::SystemClock clock;
-    ds::IDataStore *store = data_store();
-    if (!store)
-      throw std::runtime_error("no data store");
-    sso::SessionManager sm(*store, clock);
+    sso::SessionManager sm(store, clock);
     sso::NewSessionParams params;
     params.account_code = userId;
     params.role         = role;
@@ -1188,7 +1215,8 @@ std::string MicroService::handle_GET(std::string &in, IMongodbClient &dbInst) {
   } else if (!uri.compare(0, 16, "/api/v1/document")) {
     return (handle_document_GET(in, dbInst));
   } else if (!uri.compare(0, 15, "/api/v1/account")) {
-    return (handle_account_GET(in, dbInst));
+    return data_store() ? handle_account_GET(in, *data_store())
+                        : database_error();
   } else if (!uri.compare(0, 5, "/idp/")) {
     // IdP login portal — ui-idp dist, baked at /opt/xAPP/webgui/idp/.
     // Same shape as the /webui/ branch below: serve a literal file if
@@ -1415,7 +1443,7 @@ std::string MicroService::handle_shipment_GET(std::string &in,
 }
 
 std::string MicroService::handle_account_GET(std::string &in,
-                                             IMongodbClient &dbInst) {
+                                             ds::IDataStore &store) {
   Http http(in);
   ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l Request uri:%s\n"),
              http.uri().c_str()));
@@ -1423,21 +1451,19 @@ std::string MicroService::handle_account_GET(std::string &in,
   if (http.uri() != "/api/v1/account/account")
     return {};
 
-  const std::string collection("account");
   // Password fields never leave the server.
-  const json projection = {{"_id", false},
-                           {"loginCredentials.passwordHash", false},
-                           {"loginCredentials.accountPassword", false}};
+  const ds::Fields fields{{},
+                          {"_id", "loginCredentials.passwordHash",
+                           "loginCredentials.accountPassword"}};
 
-  // Fetch a single document; return OK on hit, ERROR with given status on miss
-  auto fetch_one = [&](const json &doc, const std::string &http_err,
+  // Fetch a single account; return OK on hit, ERROR with given status on miss
+  auto fetch_one = [&](const ds::Filter &filter, const std::string &http_err,
                        const json &err_body) {
-    ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l query:%s\n"),
-               doc.dump().c_str()));
-    std::string record =
-        dbInst.get_document(collection, doc.dump(), projection.dump());
-    if (!record.empty())
-      return build_responseOK(record);
+    const auto account = store.find_one(kAccounts, filter, fields);
+    if (account.ok())
+      return build_responseOK(ds::mongo_json(account.value));
+    if (account.status != ds::Status::NotFound)
+      return database_error();
     return build_responseERROR(err_body.dump(), http_err);
   };
 
@@ -1454,33 +1480,37 @@ std::string MicroService::handle_account_GET(std::string &in,
   }
 
   if (!userId.empty() && !pwd.empty()) {
-    json doc = {{"loginCredentials.accountCode", userId},
-                {"loginCredentials.accountPassword", pwd}};
     json err = {{"status", "failure"},
                 {"cause", "Invalid Credentials"},
                 {"error", 404}};
-    return fetch_one(doc, "400 Bad Request", err);
+    return fetch_one(account_filter(userId).equals(
+                         "loginCredentials.accountPassword", pwd),
+                     "400 Bad Request", err);
   }
 
   if (!accCode.empty()) {
-    json doc = {{"loginCredentials.accountCode", accCode}};
     json err = {{"status", "failure"},
                 {"cause", "Invalid Account Code"},
                 {"error", 400}};
-    return fetch_one(doc, "400 Bad Request", err);
+    return fetch_one(account_filter(accCode), "400 Bad Request", err);
   }
 
   // No filter: return the full account list
-  std::string record = dbInst.get_documents(collection, projection.dump());
-  ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l account_list:%s\n"),
-             record.c_str()));
-  if (record.empty()) {
+  const auto accounts = store.find_many(kAccounts, ds::Filter::all(), fields);
+  if (!accounts.ok())
+    return database_error();
+  if (accounts.value.empty()) {
     json err = {{"status", "failure"},
                 {"cause", "There's no customer record"},
                 {"error", 404}};
     return build_responseERROR(err.dump(), "404 Not Found");
   }
-  return build_responseOK(record);
+  // Not logged: it is every customer's personal data.
+  std::string list("[");
+  for (const auto &account : accounts.value)
+    list += ds::mongo_json(account) + ",";
+  list.back() = ']';
+  return build_responseOK(list);
 }
 
 std::string MicroService::handle_inventory_GET(std::string &in,
@@ -1580,7 +1610,8 @@ std::string MicroService::handle_PUT(std::string &in, IMongodbClient &dbInst) {
     return (handle_inventory_PUT(in, dbInst));
 
   } else if (!uri.compare(0, 15, "/api/v1/account")) {
-    return (handle_account_PUT(in, dbInst));
+    return data_store() ? handle_account_PUT(in, *data_store())
+                        : database_error();
 
   } else {
     std::string err("400 Bad Request");
@@ -1687,7 +1718,7 @@ std::string MicroService::handle_inventory_PUT(std::string &in,
 }
 
 std::string MicroService::handle_account_PUT(std::string &in,
-                                             IMongodbClient &dbInst) {
+                                             ds::IDataStore &store) {
   Http http(in);
   if (http.uri() != "/api/v1/account/account")
     return {};
@@ -1761,14 +1792,21 @@ std::string MicroService::handle_account_PUT(std::string &in,
   if (set.empty())
     return bad_request("Nothing to update");
 
-  const json query = {{"loginCredentials.accountCode", accCode}};
-  const json doc = {{"$set", set}};
+  const auto values = document_from_json(set.dump());
+  if (!values)
+    return bad_request("Invalid JSON");
+  ds::Change change;
+  for (const auto &[field, value] : *values)
+    change.set(field, value);
 
-  // The values may hold a password hash, so only the filter is logged.
+  // The values may hold a password hash, so only the account is logged.
   ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l account update:%s\n"),
-             query.dump().c_str()));
-  if (dbInst.update_collection("account", query.dump(), doc.dump()))
+             accCode.c_str()));
+  const auto updated = store.update(kAccounts, account_filter(accCode), change);
+  if (updated.ok() && updated.value > 0)
     return build_responseOK(json{{"status", "success"}}.dump());
+  if (updated.status == ds::Status::Unavailable)
+    return database_error();
 
   json err = {{"status", "failure"},
               {"cause", "Account Update Failed"},

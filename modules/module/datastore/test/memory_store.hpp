@@ -21,6 +21,7 @@ public:
   std::map<std::string, std::vector<Document>> data;
   int finds = 0, inserts = 0, updates = 0, removes = 0;
   bool down = false; ///< every call fails with Unavailable
+  std::string down_for; ///< "namespace.collection" that rejects inserts
   Fields last_fields; ///< what the last find asked for
   std::string last_collection; ///< "namespace.collection" of the last find
 
@@ -39,7 +40,7 @@ public:
   }
   Result<std::string> insert_one(const Collection &c, const Document &d) override {
     ++inserts;
-    if (down) return {Status::Unavailable, {}, "down"};
+    if (down || key(c) == down_for) return {Status::Unavailable, {}, "down"};
     Document stored = d;
     stored.emplace("_id", Value("id" + std::to_string(inserts))); // as MongoStore does
     const std::string id = std::get<std::string>(stored.at("_id"));
@@ -55,7 +56,7 @@ public:
       if (!matches(d, f)) continue;
       for (const auto &s : change.steps()) {
         if (s.op == Change::Op::Set) {
-          d.insert_or_assign(s.field, s.value);
+          set_path(d, s.field, s.value);
         } else if (s.op == Change::Op::Append) {
           auto &slot = d[s.field];
           if (!std::holds_alternative<Array>(slot)) slot = Value(Array{});
@@ -107,6 +108,16 @@ public:
   Result<bool> remove_file(const std::string &) override { return {Status::Invalid, false, "unused"}; }
 
 private:
+  static void set_path(Document &d, const std::string &path, const Value &v) {
+    const std::size_t dot = path.find('.');
+    if (dot == std::string::npos) {
+      d.insert_or_assign(path, v);
+      return;
+    }
+    auto &slot = d[path.substr(0, dot)];
+    if (!std::holds_alternative<Document>(slot)) slot = Value(Document{});
+    set_path(std::get<Document>(slot), path.substr(dot + 1), v);
+  }
   static const Value *at_path(const Document &d, const std::string &path) {
     const std::size_t dot = path.find('.');
     const auto it = d.find(path.substr(0, dot));
