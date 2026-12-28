@@ -6,15 +6,15 @@ namespace ds::wire {
 namespace {
 
 const std::string &str(const Document &d, const char *key) {
-  return std::get<std::string>(d.at(key).v);
+  return std::get<std::string>(d.at(key));
 }
 std::int64_t num(const Document &d, const char *key) {
-  return std::get<std::int64_t>(d.at(key).v);
+  return std::get<std::int64_t>(d.at(key));
 }
 const Array &arr(const Document &d, const char *key) {
-  return std::get<Array>(d.at(key).v);
+  return std::get<Array>(d.at(key));
 }
-const Document &doc(const Value &v) { return std::get<Document>(v.v); }
+const Document &doc(const Value &v) { return std::get<Document>(v); }
 
 Array strings(const std::vector<std::string> &in) {
   Array out;
@@ -25,7 +25,7 @@ Array strings(const std::vector<std::string> &in) {
 std::vector<std::string> strings(const Array &in) {
   std::vector<std::string> out;
   for (const auto &v : in)
-    out.push_back(std::get<std::string>(v.v));
+    out.push_back(std::get<std::string>(v));
   return out;
 }
 
@@ -124,7 +124,7 @@ Document run(IDataStore &store, const Document &r) {
     return reply(store.next_number(str(r, "prefix")));
   if (op == "put_file")
     return reply(store.put_file(str(r, "name"), str(r, "type"),
-                                std::get<Bytes>(r.at("data").v).data));
+                                std::get<Bytes>(r.at("data")).data));
   if (op == "get_file")
     return reply(store.get_file(str(r, "name")));
   if (op == "get_file_by_id")
@@ -147,7 +147,7 @@ Document encode(const Filter &f) {
 }
 
 Filter decode_filter(const Document &d) {
-  if (std::get<bool>(d.at("all").v))
+  if (std::get<bool>(d.at("all")))
     return Filter::all();
   return conditions(arr(d, "c"));
 }

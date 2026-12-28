@@ -15,7 +15,7 @@ const ds::Collection kSessions{"xpmile", "sessions"};
 std::string text(const ds::Document &d, const char *key) {
   const auto it = d.find(key);
   if (it == d.end()) return {};
-  const auto *s = std::get_if<std::string>(&it->second.v);
+  const auto *s = std::get_if<std::string>(&it->second);
   return s ? *s : std::string{};
 }
 
@@ -88,7 +88,7 @@ AuthContext SessionManager::lookup(const std::string &sid) {
   const auto it = found.value.find("expiresAt");
   const auto *expires = it == found.value.end()
                             ? nullptr
-                            : std::get_if<std::int64_t>(&it->second.v);
+                            : std::get_if<std::int64_t>(&it->second);
   if (!expires || *expires <= m_clock.now_unix()) return ctx;  // expired
 
   ctx.valid        = true;

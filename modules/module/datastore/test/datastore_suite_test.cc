@@ -140,7 +140,7 @@ TEST_P(DataStore, SelectedFields) {
   auto only = store->find_one(c, {}, {{"keep", "o.x"}, {}});
   ASSERT_TRUE(only.ok()) << only.error;
   EXPECT_EQ(0u, only.value.count("drop"));
-  EXPECT_TRUE((Document{{"x", 1}} == std::get<Document>(only.value.at("o").v)));
+  EXPECT_TRUE((Document{{"x", 1}} == std::get<Document>(only.value.at("o"))));
   auto without = store->find_one(c, {}, {{}, {"drop"}});
   ASSERT_TRUE(without.ok()) << without.error;
   EXPECT_EQ(0u, without.value.count("drop"));

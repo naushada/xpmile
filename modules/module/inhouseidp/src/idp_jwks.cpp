@@ -111,9 +111,9 @@ std::vector<SigningKeyView> load_keys_from_collection(ds::IDataStore &db) {
     // notAfter is epoch seconds, or a date.
     const auto na = row.find("notAfter");
     if (na != row.end()) {
-      if (const auto *n = std::get_if<std::int64_t>(&na->second.v))
+      if (const auto *n = std::get_if<std::int64_t>(&na->second))
         v.notAfter = *n;
-      else if (const auto *t = std::get_if<ds::Timestamp>(&na->second.v))
+      else if (const auto *t = std::get_if<ds::Timestamp>(&na->second))
         v.notAfter = t->ms / 1000;
     }
     out.push_back(std::move(v));

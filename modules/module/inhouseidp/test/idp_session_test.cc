@@ -87,14 +87,14 @@ TEST(IdpSession, Create_PersistsToIdpSessionsAndReturnsSid) {
   ASSERT_FALSE(sid.empty());
   ASSERT_EQ(store.at("idp.sessions").size(), 1u);
   const ds::Document &s = store.at("idp.sessions")[0];
-  EXPECT_EQ(std::get<std::string>(s.at("_id").v), sid);
-  EXPECT_EQ(std::get<std::string>(s.at("accountCode").v), "alice");
-  EXPECT_EQ(std::get<std::string>(s.at("email").v), "a@x.com");
-  EXPECT_EQ(std::get<std::string>(s.at("name").v), "Alice");
-  EXPECT_EQ(std::get<std::string>(s.at("role").v), "Customer");
-  EXPECT_EQ(std::get<std::int64_t>(s.at("createdAt").v), 1000);
-  EXPECT_EQ(std::get<std::int64_t>(s.at("lastSeenAt").v), 1000);
-  EXPECT_EQ(std::get<std::int64_t>(s.at("expiresAt").v), 1000 + idp::IdpSessionManager::kDefaultMaxAge);
+  EXPECT_EQ(std::get<std::string>(s.at("_id")), sid);
+  EXPECT_EQ(std::get<std::string>(s.at("accountCode")), "alice");
+  EXPECT_EQ(std::get<std::string>(s.at("email")), "a@x.com");
+  EXPECT_EQ(std::get<std::string>(s.at("name")), "Alice");
+  EXPECT_EQ(std::get<std::string>(s.at("role")), "Customer");
+  EXPECT_EQ(std::get<std::int64_t>(s.at("createdAt")), 1000);
+  EXPECT_EQ(std::get<std::int64_t>(s.at("lastSeenAt")), 1000);
+  EXPECT_EQ(std::get<std::int64_t>(s.at("expiresAt")), 1000 + idp::IdpSessionManager::kDefaultMaxAge);
 }
 
 TEST(IdpSession, Create_SidIsCspRng_32Bytes_Base64url) {
@@ -176,7 +176,7 @@ TEST(IdpSession, Revoke_DeletesByIdInIdpSessionsCollection) {
   store.at("idp.sessions") = {{{"_id", "S1"}}, {{"_id", "S2"}}};
   sm.revoke("S1");
   ASSERT_EQ(store.at("idp.sessions").size(), 1u);
-  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id").v), "S2");
+  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id")), "S2");
 }
 
 TEST(IdpSession, Revoke_EmptySid_NoOp) {
@@ -198,7 +198,7 @@ TEST(IdpSession, RevokeAllForAccount_DeletesByAccountCode) {
                               {{"_id", "S3"}, {"accountCode", "alice"}}};
   sm.revoke_all_for_account("alice");
   ASSERT_EQ(store.at("idp.sessions").size(), 1u);
-  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id").v), "S2");
+  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id")), "S2");
 }
 
 TEST(IdpSession, Create_NotStored_ReturnsNoSid) {

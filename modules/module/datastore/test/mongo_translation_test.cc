@@ -88,4 +88,17 @@ TEST(MongoUpdate, EmptyRepeatedOrBadFieldsAreInvalid) {
   EXPECT_FALSE(ds::mongo_update(Change{}.set("_id", "x")));
 }
 
+// std::variant alone gets each of these wrong on g++ 9.
+TEST(Value, TextAndIntegersKeepTheirType) {
+  char buffer[] = "text";
+  char *writable = buffer;
+  for (const ds::Value &v : {ds::Value("text"), ds::Value(buffer),
+                             ds::Value(writable), ds::Value(std::string("text"))})
+    EXPECT_TRUE(std::holds_alternative<std::string>(v));
+  EXPECT_TRUE(std::holds_alternative<std::int64_t>(ds::Value(5)));
+  EXPECT_TRUE(std::holds_alternative<bool>(ds::Value(true)));
+  EXPECT_TRUE(std::holds_alternative<std::nullptr_t>(ds::Value()));
+  EXPECT_TRUE(std::holds_alternative<std::nullptr_t>(ds::Value(nullptr)));
+}
+
 } // namespace

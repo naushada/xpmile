@@ -34,26 +34,22 @@ struct Bytes {
   bool operator==(const Bytes &o) const { return data == o.data; }
 };
 
-struct Value {
-  std::variant<std::nullptr_t, bool, std::int64_t, double, std::string,
-               Timestamp, Decimal, Bytes, Array, Document>
-      v;
+using ValueVariant =
+    std::variant<std::nullptr_t, bool, std::int64_t, double, std::string,
+                 Timestamp, Decimal, Bytes, Array, Document>;
 
-  Value() : v(nullptr) {}
-  Value(std::nullptr_t) : v(nullptr) {}
-  Value(bool b) : v(b) {}
-  Value(int i) : v(static_cast<std::int64_t>(i)) {}
-  Value(std::int64_t i) : v(i) {}
-  Value(double d) : v(d) {}
-  Value(const char *s) : v(std::string(s)) {} // not the bool overload
-  Value(std::string s) : v(std::move(s)) {}
-  Value(Timestamp t) : v(t) {}
-  Value(Decimal d) : v(std::move(d)) {}
-  Value(Bytes b) : v(std::move(b)) {}
-  Value(Array a) : v(std::move(a)) {}
-  Value(Document d) : v(std::move(d)) {}
+/// One stored value: a std::variant, so std::get, std::get_if and == apply.
+/// std::visit needs base(): libstdc++ 9 cannot visit a derived type.
+struct Value : ValueVariant {
+  using ValueVariant::variant;
 
-  bool operator==(const Value &o) const { return v == o.v; }
+  // Left to std::variant, a string literal or char pointer would become a
+  // bool on g++ 9, and an int would not compile.
+  Value(const char *s) : ValueVariant(std::string(s)) {}
+  Value(char *s) : ValueVariant(std::string(s)) {}
+  Value(int i) : ValueVariant(static_cast<std::int64_t>(i)) {}
+
+  const ValueVariant &base() const { return *this; }
 };
 
 /// A collection is always named with its namespace ("xpmile" or "idp").

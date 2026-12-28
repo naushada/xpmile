@@ -12,9 +12,9 @@ std::vector<std::string> string_list(const ds::Document &d, const char *key) {
   std::vector<std::string> out;
   const auto it = d.find(key);
   if (it == d.end()) return out;
-  if (const auto *items = std::get_if<ds::Array>(&it->second.v))
+  if (const auto *items = std::get_if<ds::Array>(&it->second))
     for (const auto &item : *items)
-      if (const auto *s = std::get_if<std::string>(&item.v)) out.push_back(*s);
+      if (const auto *s = std::get_if<std::string>(&item)) out.push_back(*s);
   return out;
 }
 

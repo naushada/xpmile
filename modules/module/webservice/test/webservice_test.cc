@@ -1053,7 +1053,7 @@ TEST(AccountLoginSessionTest, ValidLogin_CreatesSession_SetsCookie)
     EXPECT_NE(std::string::npos, rsp.find("Set-Cookie: xpmile_session="));
     ASSERT_EQ(store.at("xpmile.sessions").size(), 1u);
     EXPECT_EQ(std::get<std::string>(
-                  store.at("xpmile.sessions")[0].at("authMethod").v),
+                  store.at("xpmile.sessions")[0].at("authMethod")),
               "password");
 }
 
