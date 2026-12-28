@@ -11,10 +11,15 @@ if [ -n "${CADDY_DIR:-}" ]; then
   CADDYFILE=$CADDY_DIR/Caddyfile
   CADDY="docker compose -f $CADDY_DIR/compose.yml --project-directory $CADDY_DIR"
 else
-  export COMPOSE_FILE=docker-compose.yml:docker-compose.caddy.yml
   docker network inspect "$CADDY_NETWORK" >/dev/null 2>&1 || docker network create "$CADDY_NETWORK"
   printf '%s {\n\treverse_proxy xpmile-app:8080\n}\n' "$HOST" > Caddyfile
 fi
+
+COMPOSE_FILE=docker-compose.yml
+[ -n "${CADDY_DIR:-}" ] || COMPOSE_FILE=$COMPOSE_FILE:docker-compose.caddy.yml
+# DB_SOCKET=1: database on a Unix socket only.
+[ "${DB_SOCKET:-}" != 1 ] || COMPOSE_FILE=$COMPOSE_FILE:docker-compose.socket.yml
+export COMPOSE_FILE
 
 got=$(getent ahostsv4 $HOST | awk 'NR==1{print $1}')
 [ "$got" = "$IP" ] || { echo "$HOST resolves to $got, not $IP. Fix it in DuckDNS first."; exit 1; }
@@ -26,7 +31,7 @@ docker compose up -d
 echo "Waiting for MongoDB and its first-run setup..."
 ready=
 for i in $(seq 60); do
-  n=$(docker compose exec -T mongodb sh -c 'mongosh --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin xpmile --eval "db.account.countDocuments({\"loginCredentials.accountCode\":\"admin\"})"' 2>/dev/null || true)
+  n=$(docker compose exec -T mongodb sh -c 'mongosh "${XPMILE_DB_URI:-mongodb://127.0.0.1:27017/}xpmile" --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.account.countDocuments({\"loginCredentials.accountCode\":\"admin\"})"' 2>/dev/null || true)
   [ "$n" = "1" ] && { ready=1; break; }
   sleep 3
 done
@@ -36,7 +41,7 @@ done
 HASH=$(ADMIN_PASS="$ADMIN_PASS" python3 -I -c 'import os,hashlib,base64
 s=os.urandom(16); k=hashlib.pbkdf2_hmac("sha256",os.environ["ADMIN_PASS"].encode(),s,600000,32)
 print("$pbkdf2-sha256$i=600000$%s$%s"%(base64.b64encode(s).decode(),base64.b64encode(k).decode()))')
-left=$(docker compose exec -T -e NEW_HASH="$HASH" mongodb sh -c 'mongosh --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin xpmile --eval "db.account.updateOne({\"loginCredentials.passwordHash\":/jikaUK2A/},{\$set:{\"loginCredentials.passwordHash\":process.env.NEW_HASH}});db.account.countDocuments({\"loginCredentials.passwordHash\":/jikaUK2A/})"')
+left=$(docker compose exec -T -e NEW_HASH="$HASH" mongodb sh -c 'mongosh "${XPMILE_DB_URI:-mongodb://127.0.0.1:27017/}xpmile" --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.account.updateOne({\"loginCredentials.passwordHash\":/jikaUK2A/},{\$set:{\"loginCredentials.passwordHash\":process.env.NEW_HASH}});db.account.countDocuments({\"loginCredentials.passwordHash\":/jikaUK2A/})"')
 [ "$left" = "0" ] || { echo "Could not set the admin password; not publishing the site."; exit 1; }
 
 # Publish. With an existing Caddy, append in place: the file is bind-mounted.

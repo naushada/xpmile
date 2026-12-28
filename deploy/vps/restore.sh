@@ -19,5 +19,5 @@ fi
 gzip -t "$file"
 read -rp "Replace the current data with $file? Type YES: " a; [ "$a" = YES ] || exit 1
 docker compose stop xpmile-app
-docker compose exec -T mongodb sh -c 'mongorestore --archive --gzip --drop --nsInclude="xpmile.*" --nsInclude="idp.*" -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$file"
+docker compose exec -T mongodb sh -c 'mongorestore --uri="${XPMILE_DB_URI:-mongodb://127.0.0.1:27017/}" --archive --gzip --drop --nsInclude="xpmile.*" --nsInclude="idp.*" -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin' < "$file"
 docker compose start xpmile-app
