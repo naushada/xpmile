@@ -313,7 +313,7 @@ Note: the collection is named `shipping`, not `shipment`. The URL path is `/api/
 
 ## datastore module — database-neutral layer
 
-`modules/module/datastore/inc/`: `datastore.hpp` (`ds::IDataStore`) and `query.hpp` (`ds::Value`, `Filter`, `Change`, `Fields`). The MongoDB implementation is `ds::MongoStore` (`modules/module/mongodb/`), over `MongodbClient`'s connection pool. `ds::WsStore` (`wsdbproxy/`) is the remote-mode one: each operation travels to `wsdbagent` as a `DbOp::STORE` message (`datastore/src/wire.cpp`), where a `MongoStore` runs it. An agent built before this answers "unknown op", reported as too old. Design: `docs/design/sqldb/sqldb-design.md`. **Only login sessions use it so far** (`sso::SessionManager`, `idp::IdpSessionManager`); other handlers still use `IMongodbClient` until the rest of phase 2. The `xpmile` namespace means the database named in the connection address. In remote mode this needs a `wsdbagent` with `STORE`, or nobody can sign in.
+`modules/module/datastore/inc/`: `datastore.hpp` (`ds::IDataStore`) and `query.hpp` (`ds::Value`, `Filter`, `Change`, `Fields`). The MongoDB implementation is `ds::MongoStore` (`modules/module/mongodb/`), over `MongodbClient`'s connection pool. `ds::WsStore` (`wsdbproxy/`) is the remote-mode one: each operation travels to `wsdbagent` as a `DbOp::STORE` message (`datastore/src/wire.cpp`), where a `MongoStore` runs it. An agent built before this answers "unknown op", reported as too old. Design: `docs/design/sqldb/sqldb-design.md`. **Used so far by login sessions** (`sso::SessionManager`, `idp::IdpSessionManager`) **and all of the sso module** (configuration, pending logins, account matching); other handlers still use `IMongodbClient` until the rest of phase 2. The `xpmile` namespace means the database named in the connection address. In remote mode this needs a `wsdbagent` with `STORE`, or nobody can sign in.
 
 Tests: translation in `offtarget`; behaviour every store must have in `datastore/test/datastore_suite_test.cc` (`offtarget-db`, real database).
 
@@ -512,7 +512,7 @@ Re-run `generate.sh` to rotate. Both sides must be updated together.
 
 ### Sessions
 
-A session is an ordinary document in the `sessions` collection keyed by a 256-bit opaque id (the cookie value); a TTL index on `expiresAt` expires stale ones. `SessionManager` is shared across `MicroService` workers, and a per-process `SessionCache` (TTL'd LRU, ~60 s) fronts the DB lookup so a hot session resolves without a `wsdbagent` round trip. `revoke()` purges the cache entry **synchronously** so a logout takes effect at once. The store is reached through `IMongodbClient`, so it works unchanged in `--remote-db` mode.
+A session is an ordinary document in the `sessions` collection keyed by a 256-bit opaque id (the cookie value); a TTL index on `expiresAt` expires stale ones. `SessionManager` is shared across `MicroService` workers, and a per-process `SessionCache` (TTL'd LRU, ~60 s) fronts the DB lookup so a hot session resolves without a `wsdbagent` round trip. `revoke()` purges the cache entry **synchronously** so a logout takes effect at once. The store is reached through `ds::IDataStore`, so it works unchanged in `--remote-db` mode.
 
 ### The `IIdentityProvider` abstraction
 
@@ -546,7 +546,7 @@ SSO config is secret-bearing (OIDC `clientSecret`) and lives in the `sso_config`
 
 ### Tests
 
-`modules/module/sso/test/sso_test.cc` — 114 unit tests; the matching session/CORS/middleware tests live in `webservice_test.cc`. None touch a live MongoDB or the network — they run against mocks behind `IMongodbClient` / `IHttpClient`, inside the standard `offtarget` binary.
+`modules/module/sso/test/sso_test.cc` — 114 unit tests; the matching session/CORS/middleware tests live in `webservice_test.cc`. None touch a live MongoDB or the network — they run against `ds::test::MemoryStore` and an `IHttpClient` mock, inside the standard `offtarget` binary.
 
 ---
 

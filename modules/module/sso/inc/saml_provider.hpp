@@ -7,7 +7,9 @@
 #include "sso_identity.hpp"
 #include "sso_session.hpp"  // IClock
 
-class IMongodbClient;  // modules/module/mongodb/inc/mongodbc.hpp
+namespace ds {
+class IDataStore;  // modules/module/datastore/inc/datastore.hpp
+}
 
 /**
  * @file saml_provider.hpp
@@ -33,7 +35,7 @@ std::string saml_inflate(const std::string &data);
 class SamlProvider : public IIdentityProvider {
 public:
   SamlProvider(ProviderConfig config, std::string public_base_url,
-               IMongodbClient &db, IClock &clock);
+               ds::IDataStore &db, IClock &clock);
 
   SamlProvider(const SamlProvider &) = delete;
   SamlProvider &operator=(const SamlProvider &) = delete;
@@ -61,7 +63,7 @@ public:
 private:
   ProviderConfig  m_config;
   std::string     m_public_base_url;
-  IMongodbClient &m_db;
+  ds::IDataStore &m_db;
   IClock         &m_clock;
 };
 

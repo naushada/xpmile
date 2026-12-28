@@ -203,7 +203,7 @@ The `modules/module/sso/` directory implements SSO — server-side sessions, OID
 
 **xmlsec1 dependency:** SAML XML-DSig needs `libxml2` + `xmlsec1`. The root `CMakeLists.txt` does `pkg_check_modules(XMLSEC REQUIRED xmlsec1-openssl)`, which cmake resolves at configure time for *every* target — so all three builder Dockerfiles (`Dockerfile`, `Dockerfile.test`, `Dockerfile.wsdbagent`) `apt-get install libxmlsec1-dev`, including `wsdbagent` even though its binary never links xmlsec1. Only the `uniservice` runtime stage ships the `libxmlsec1`/`libxmlsec1-openssl` runtime libs.
 
-**Unit tests:** `modules/module/sso/test/sso_test.cc` (114 tests), plus the session / CORS / middleware tests in `webservice_test.cc`. All run against mocks behind `IMongodbClient` / `IHttpClient` — no live MongoDB, no network — inside the standard `offtarget` binary.
+**Unit tests:** `modules/module/sso/test/sso_test.cc` (114 tests), plus the session / CORS / middleware tests in `webservice_test.cc`. The SSO tests run against `ds::test::MemoryStore` (`datastore/test/`) and an `IHttpClient` mock — no live MongoDB, no network — inside the standard `offtarget` binary.
 
 ---
 
@@ -231,7 +231,7 @@ The `modules/module/inhouseidp/` directory implements an OIDC IdP that xpmile ru
 
 **IdP config lives in MongoDB, not git:** `idp.idp_clients` holds one document per registered RP (clientId, name, redirectUris list, postLogoutRedirectUris list, scopes, grantTypes). The on-prem Vaadin `IdpClientsView` (Phase J — pending) is the authoring surface; the C++ backend hot-reloads the registry every ~60 s via `WebServer::init_idp()` / `reload_idp()`, same pattern as `init_sso/reload_sso`. `idp.idp_signing_keys` holds one document per RSA keypair (kid, public key PEM, private key PEM, alg, active, notAfter); the on-prem Vaadin admin (Phase B — pending) is the authoring surface. **Never** put IdP secrets in a Heroku config var or commit them — same rule as SSO.
 
-**Unit tests:** 118 GTest under the `Idp*`, `Jwks`, `PasswordReset*`, and `SignJwt*` prefixes, spread across nine files in `modules/module/inhouseidp/test/` + one in `modules/module/wsdbagent/test/`. Plus 12 pytest for the migration script (`scripts/test_migrate_account_split.py`). The C++ tests run in the standard `offtarget` binary against the same `IMongodbClient` mock the v1.0 SSO tests use, with a build-time-generated RSA-2048 fixture keypair (`test/CMakeLists.txt` — `idp_test_keys` target) for the end-to-end sign-then-verify roundtrip in `IdpToken.EndToEnd_RealRsaSign_VerifyWithJwks`. The pytest tests run inside an ephemeral podman container (`scripts/run-script-tests.sh`) — nothing installs on the host.
+**Unit tests:** 118 GTest under the `Idp*`, `Jwks`, `PasswordReset*`, and `SignJwt*` prefixes, spread across nine files in `modules/module/inhouseidp/test/` + one in `modules/module/wsdbagent/test/`. Plus 12 pytest for the migration script (`scripts/test_migrate_account_split.py`). The C++ tests run in the standard `offtarget` binary against `IMongodbClient` mocks (sessions use `ds::test::MemoryStore`), with a build-time-generated RSA-2048 fixture keypair (`test/CMakeLists.txt` — `idp_test_keys` target) for the end-to-end sign-then-verify roundtrip in `IdpToken.EndToEnd_RealRsaSign_VerifyWithJwks`. The pytest tests run inside an ephemeral podman container (`scripts/run-script-tests.sh`) — nothing installs on the host.
 
 ---
 

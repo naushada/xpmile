@@ -6,7 +6,8 @@
 #include <openssl/sha.h>
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_jwt.hpp"
 #include "sso_session.hpp"
 #include "sso_util.hpp"
@@ -69,7 +70,7 @@ bool fetch_discovery(IHttpClient &http, const std::string &issuer,
 }
 
 OidcProvider::OidcProvider(ProviderConfig config, OidcEndpoints endpoints,
-                           std::string public_base_url, IMongodbClient &db,
+                           std::string public_base_url, ds::IDataStore &db,
                            IHttpClient &http, IClock &clock)
     : m_config(std::move(config)),
       m_endpoints(std::move(endpoints)),
@@ -86,14 +87,14 @@ AuthnRequest OidcProvider::begin_login(const std::string &return_to) {
 
   // Persist the one-time login transaction, keyed by state. code_verifier and
   // nonce stay server-side until the callback consumes this document.
-  nlohmann::json txn;
-  txn["_id"]          = state;
-  txn["provider"]     = m_config.id;
-  txn["nonce"]        = nonce;
-  txn["codeVerifier"] = verifier;
-  txn["returnTo"]     = return_to;
-  txn["createdAt"]    = m_clock.now_unix();
-  m_db.create_document(m_db.get_database(), "sso_transactions", txn.dump());
+  const ds::Document txn{{"_id", state},
+                         {"provider", m_config.id},
+                         {"nonce", nonce},
+                         {"codeVerifier", verifier},
+                         {"returnTo", return_to},
+                         {"createdAt", m_clock.now_unix()}};
+  if (!m_db.insert_one({"xpmile", "sso_transactions"}, txn).ok())
+    return {};  // without it the callback could never succeed
 
   // redirect_uri is pinned to the configured public base URL — never derived
   // from a request header (sso-design.md §10).
@@ -132,33 +133,20 @@ IdentityClaims OidcProvider::handle_callback(const std::string &code,
   }
 
   // 1. Read the login transaction.
-  nlohmann::json id_query;
-  id_query["_id"] = state;
-  const std::string raw =
-      m_db.get_document("sso_transactions", id_query.dump(), "{}");
-  if (raw.empty()) {
+  const ds::Collection transactions{"xpmile", "sso_transactions"};
+  const auto txn =
+      m_db.find_one(transactions, ds::Filter{}.equals("_id", state));
+  if (!txn.ok()) {
     out.error = "unknown or expired state";
     return out;
   }
-  nlohmann::json txn =
-      nlohmann::json::parse(raw, nullptr, /*allow_exceptions=*/false);
-  if (txn.is_discarded() || !txn.is_object()) {
-    out.error = "corrupt transaction";
-    return out;
-  }
-  const std::string nonce    = txn.value("nonce", std::string{});
-  const std::string verifier = txn.value("codeVerifier", std::string{});
-  out.return_to              = txn.value("returnTo", std::string{});
+  const std::string nonce    = text(txn.value, "nonce");
+  const std::string verifier = text(txn.value, "codeVerifier");
+  out.return_to              = text(txn.value, "returnTo");
 
-  // 2. Atomically claim the transaction — single-use. The guarded update
-  //    matches only while `consumed` is absent, so a replay fails here.
-  nlohmann::json claim_filter;
-  claim_filter["_id"]                 = state;
-  claim_filter["consumed"]["$exists"] = false;
-  nlohmann::json claim_update;
-  claim_update["$set"]["consumed"]    = true;
-  if (!m_db.update_collection("sso_transactions", claim_filter.dump(),
-                              claim_update.dump())) {
+  // 2. Atomically claim the transaction — single-use. A replay fails here.
+  const auto claim = m_db.claim_once(transactions, state);
+  if (!claim.ok() || !claim.value) {
     out.error = "transaction already used";
     return out;
   }

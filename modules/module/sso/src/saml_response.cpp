@@ -9,7 +9,8 @@
 #include <libxml/xpathInternals.h>
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 #include "sso_util.hpp"
 
 namespace sso {
@@ -208,7 +209,7 @@ bool parse_iso8601(const std::string &s, std::int64_t &out) {
 
 SamlConditionResult validate_saml_conditions(const SamlAssertion &a,
                                              const SamlConditionExpect &expect,
-                                             IMongodbClient &db,
+                                             ds::IDataStore &db,
                                              std::int64_t now) {
   SamlConditionResult out;
   constexpr std::int64_t kSkew = 60;  // clock-skew tolerance, seconds
@@ -251,36 +252,23 @@ SamlConditionResult validate_saml_conditions(const SamlAssertion &a,
   }
 
   // Look up the login transaction this assertion answers.
-  nlohmann::json query;
-  query["_id"] = a.in_response_to;
-  const std::string raw =
-      db.get_document("sso_transactions", query.dump(), "{}");
-  if (raw.empty()) {
+  const ds::Collection transactions{"xpmile", "sso_transactions"};
+  const auto txn = db.find_one(
+      transactions, ds::Filter{}.equals("_id", a.in_response_to));
+  if (!txn.ok()) {
     out.error = "SAML InResponseTo matches no known login request";
     return out;
   }
-  nlohmann::json txn =
-      nlohmann::json::parse(raw, nullptr, /*allow_exceptions=*/false);
-  if (txn.is_discarded() || !txn.is_object()) {
-    out.error = "corrupt SAML transaction";
-    return out;
-  }
 
-  // Atomically claim it — single-use. The guarded update matches only while
-  // `consumed` is absent, so a replayed assertion fails here.
-  nlohmann::json claim_filter;
-  claim_filter["_id"]                 = a.in_response_to;
-  claim_filter["consumed"]["$exists"] = false;
-  nlohmann::json claim_update;
-  claim_update["$set"]["consumed"]    = true;
-  if (!db.update_collection("sso_transactions", claim_filter.dump(),
-                            claim_update.dump())) {
+  // Atomically claim it — single-use. A replayed assertion fails here.
+  const auto claim = db.claim_once(transactions, a.in_response_to);
+  if (!claim.ok() || !claim.value) {
     out.error = "SAML assertion has already been used";
     return out;
   }
 
   out.ok        = true;
-  out.return_to = txn.value("returnTo", std::string{});
+  out.return_to = text(txn.value, "returnTo");
   return out;
 }
 

@@ -6,7 +6,7 @@
 #include <zlib.h>
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
 #include "saml_response.hpp"
 #include "saml_signature.hpp"
 #include "sso_util.hpp"
@@ -112,7 +112,7 @@ std::string saml_inflate(const std::string &data) {
 }
 
 SamlProvider::SamlProvider(ProviderConfig config, std::string public_base_url,
-                           IMongodbClient &db, IClock &clock)
+                           ds::IDataStore &db, IClock &clock)
     : m_config(std::move(config)),
       m_public_base_url(std::move(public_base_url)),
       m_db(db),
@@ -140,12 +140,12 @@ AuthnRequest SamlProvider::begin_login(const std::string &return_to) {
 
   // Persist the one-time login transaction, keyed by the AuthnRequest ID. The
   // Response's InResponseTo must match this id, consumed at the callback (§E.4).
-  nlohmann::json txn;
-  txn["_id"]       = request_id;
-  txn["provider"]  = m_config.id;
-  txn["returnTo"]  = return_to;
-  txn["createdAt"] = now;
-  m_db.create_document(m_db.get_database(), "sso_transactions", txn.dump());
+  const ds::Document txn{{"_id", request_id},
+                         {"provider", m_config.id},
+                         {"returnTo", return_to},
+                         {"createdAt", now}};
+  if (!m_db.insert_one({"xpmile", "sso_transactions"}, txn).ok())
+    return {};  // without it the response could never be accepted
 
   // HTTP-Redirect binding: raw-DEFLATE, base64, percent-encode into the query.
   const std::string saml_request =

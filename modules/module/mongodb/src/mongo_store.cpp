@@ -6,6 +6,7 @@
 #include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/builder/basic/kvp.hpp>
 #include <bsoncxx/decimal128.hpp>
+#include <bsoncxx/json.hpp>
 #include <bsoncxx/oid.hpp>
 #include <bsoncxx/validate.hpp>
 #include <mongocxx/exception/operation_exception.hpp>
@@ -366,6 +367,10 @@ std::vector<std::uint8_t> mongo_encode(const Document &d) {
   const auto doc = to_bson(d);
   const auto view = doc.view();
   return {view.data(), view.data() + view.length()};
+}
+
+std::string mongo_json(const Document &d) {
+  return bsoncxx::to_json(to_bson(d).view(), bsoncxx::ExtendedJsonMode::k_relaxed);
 }
 
 Document mongo_decode(const std::vector<std::uint8_t> &bytes) {

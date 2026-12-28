@@ -1963,7 +1963,7 @@ std::string MicroService::handle_sso(std::string &in, IMongodbClient &dbInst) {
       if (c.id == pid) { pc = &c; break; }
     res = sso::sso_complete_callback(provider.get(), pc,
                                      http.get_element("code"),
-                                     http.get_element("state"), dbInst,
+                                     http.get_element("state"), srv.dataStore(),
                                      srv.sessionManager());
 
   } else if (method == "POST" &&
@@ -1981,7 +1981,7 @@ std::string MicroService::handle_sso(std::string &in, IMongodbClient &dbInst) {
     res = sso::sso_complete_callback(provider.get(), pc,
                                      sso_form_field(body, "SAMLResponse"),
                                      sso_form_field(body, "RelayState"),
-                                     dbInst, srv.sessionManager());
+                                     srv.dataStore(), srv.sessionManager());
 
   } else if (method == "GET" && uri == "/api/v1/sso/session") {
     res = sso::sso_session_info(http.get_element("cookie"),
@@ -2443,11 +2443,11 @@ void WebServer::init_sso() {
 // picks up the change. A blocking network discovery happens per OIDC provider;
 // a provider whose discovery fails is skipped, leaving the rest usable.
 void WebServer::reload_sso() {
-  json projection = {{"_id", false}};
-  const std::string raw =
-      mMongodbc->get_document("sso_config", "{}", projection.dump());
-  if (raw.empty())
+  const auto found = m_store->find_one({"xpmile", "sso_config"},
+                                       ds::Filter::all(), {{}, {"_id"}});
+  if (!found.ok())
     return;  // collection not seeded / unreadable — SSO stays as it was
+  const std::string raw = ds::mongo_json(found.value);
 
   // Change detection + parse-or-keep-last-good, guarding m_ssoRegistry.
   sso::SsoConfig cfg;
@@ -2465,7 +2465,7 @@ void WebServer::reload_sso() {
       // SAML needs no discovery — the IdP endpoints and signing certificate
       // are static configuration.
       built[p.id] = std::make_shared<sso::SamlProvider>(
-          p, cfg.public_base_url, *mMongodbc, m_clock);
+          p, cfg.public_base_url, *m_store, m_clock);
       continue;
     }
 
@@ -2479,7 +2479,7 @@ void WebServer::reload_sso() {
       continue;  // skip this provider; the rest stay usable
     }
     built[p.id] = std::make_shared<sso::OidcProvider>(
-        p, endpoints, cfg.public_base_url, *mMongodbc, *m_ssoHttp, m_clock);
+        p, endpoints, cfg.public_base_url, *m_store, *m_ssoHttp, m_clock);
   }
 
   const std::size_t ready = built.size();

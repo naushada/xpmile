@@ -1,6 +1,8 @@
 // Behaviour every IDataStore must have (spec section 8). Runs against a real
 // database; SqlStore will run the same tests.
 #include "mongo_store.hpp"
+#include "sso_config.hpp"
+#include "sso_provisioning.hpp"
 #include "sso_session.hpp"
 #include "wire.hpp"
 #include "ws_store.hpp"
@@ -239,4 +241,50 @@ TEST(SessionUpgrade, OldRecordsAreStillRead) {
   sm.revoke("old");
   EXPECT_EQ(ds::Status::NotFound,
             store.find_one(sessions, ds::Filter{}.equals("_id", "old")).status);
+}
+
+// Single sign-on on a real database: accounts and configuration written by the
+// previous version (and by the admin console) are still found.
+TEST(SsoUpgrade, OldAccountsAndConfigAreStillRead) {
+  ASSERT_NE(nullptr, client());
+  client()->set_database("sso_upgrade_test");
+  ds::MongoStore store(*client());
+  store.remove({"xpmile", "account"}, ds::Filter::all());
+  store.remove({"xpmile", "sso_config"}, ds::Filter::all());
+  client()->create_document(
+      "sso_upgrade_test", "account",
+      R"({"loginCredentials":{"accountCode":"linked","passwordHash":"h"},)"
+      R"("personalInfo":{"role":"Employee","email":"l@corp.test"},)"
+      R"("ssoIdentities":[{"provider":"other","subject":"s1"},{"provider":"p","subject":"s2"}]})");
+  client()->create_document(
+      "sso_upgrade_test", "account",
+      R"({"loginCredentials":{"accountCode":"mail"},)"
+      R"("personalInfo":{"role":"Admin","email":"m@corp.test"}})");
+
+  sso::ProviderConfig provider;
+  provider.id = "p";
+  sso::IdentityClaims claims;
+  claims.subject = "s2";
+  EXPECT_EQ("linked", sso::resolve_account(store, provider, claims).account_code);
+
+  // provider and subject must be on the same identity
+  claims.subject = "s1";
+  claims.email = "M@corp.test";
+  claims.email_verified = true;
+  const sso::ResolvedAccount by_mail = sso::resolve_account(store, provider, claims);
+  EXPECT_EQ("mail", by_mail.account_code);
+  EXPECT_EQ("Admin", by_mail.role);
+  claims.email = "nobody@corp.test";
+  EXPECT_EQ("mail", sso::resolve_account(store, provider, claims).account_code);
+
+  client()->create_document("sso_upgrade_test", "sso_config",
+      R"({"publicBaseUrl":"https://app.test","providers":[]})");
+  const auto config = store.find_one({"xpmile", "sso_config"}, ds::Filter::all(),
+                                     {{}, {"_id"}});
+  ASSERT_TRUE(config.ok()) << config.error;
+  sso::SsoConfig parsed;
+  std::string error;
+  EXPECT_TRUE(sso::parse_sso_config(ds::mongo_json(config.value), parsed, error))
+      << error;
+  EXPECT_EQ("https://app.test", parsed.public_base_url);
 }
