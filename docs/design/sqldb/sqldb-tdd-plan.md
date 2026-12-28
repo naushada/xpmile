@@ -1,0 +1,70 @@
+# TDD plan: neutral data layer and PostgreSQL backend
+
+**Status:** Draft, for review. Nothing here is implemented.
+
+Test-first plan for [`sqldb-design.md`](sqldb-design.md).
+
+## Ground rules
+
+- Every step is RED (failing test), GREEN (smallest code that passes), REFACTOR. One phase is one or more small pull requests.
+- Baseline: 536 tests in `offtarget`, all green, at every step.
+- **Unit tests** use mocks and need no database. They stay in `offtarget`.
+- **Database tests** are new: a second binary, `offtarget-db`, run in CI against throwaway MongoDB and PostgreSQL containers. It becomes a required check in phase 1.
+- Build changes: Lua and `libpq` development packages in the builder Dockerfiles.
+- Code that moves gets a test of today's behaviour first, then moves.
+
+## Phase 0: database location and Unix socket
+
+- RED `DbOptions`: default is local; `--remote-db` means remote; local with certificate options fails; remote without certificates fails; URI that contradicts the backend fails.
+- GREEN: move option parsing into a testable function.
+- RED script test: no database port open; server and console connect; a container without the volume and a user outside the group are refused.
+- GREEN: compose files, non-root users, group and socket settings; backup, restore and health checks use the socket.
+
+## Phase 1: `IDataStore` and `MongoStore`
+
+- RED `Query`, `Change`: typed values; empty filter on update or remove refused; all rows of spec 7.1 and 7.3 give the expected BSON.
+- RED parity suite on a real MongoDB: each operation; `claim_once` from 20 threads gives exactly one winner; `next_number` never repeats; no match is an empty result.
+- GREEN: `MongoStore` over the existing client. The same suite later runs on PostgreSQL unchanged.
+
+## Phase 2: move the callers
+
+- RED per area, in this order: sessions, SSO, identity provider, accounts, inventory, shipments, files.
+- Write tests of current responses first, then replace `MockMongodbClient` with `MockDataStore`.
+- RED `WsStore`: each operation survives the round trip; an agent with an old protocol version is refused.
+- Done when no code sends MongoDB syntax and `IMongodbClient` is deleted.
+
+## Phase 3: Lua schema
+
+- RED `SchemaLoad`: valid file; each load error; `"own"` without `owner`; bad and over-long names.
+- RED `SchemaSandbox`: `os`, `io`, `require`, `load`, bytecode and endless loops all fail.
+- RED: `MongoStore` creates indexes; wrong type, unknown field and disallowed value are "invalid"; expired records are purged, including number timestamps.
+- GREEN: loader and one schema per collection. Check real data for duplicates and odd types first.
+
+## Phase 4: access control
+
+- RED `Access`: every level and role; inheritance; deny by default; `hidden` really hides; filtering on a hidden field rejected; `"own"` on read, insert and update.
+- RED: the account tests from #102 pass with the C++ checks removed.
+- GREEN: `AccessControlledStore`, 403 responses. First a log-only mode, then enforcing.
+
+## Phase 5: DDL
+
+- RED: expected SQL text per schema; same input gives same output; drop, rename and type change refused; start stops on a mismatch.
+- GREEN: `--sql-plan` and `--sql-apply`.
+
+## Phase 6: `SqlStore`
+
+- RED: expected SQL text for spec section 7; hostile values stay parameters.
+- RED: the parity suite on PostgreSQL, plus spec 7.5: null and missing, byte-order text ranges, nested documents rebuilt in order.
+- GREEN: `SqlStore` and the dialect.
+
+## Phases 7 to 9: SSO, identity provider, finish
+
+- RED end to end on PostgreSQL with a test identity provider: OIDC and SAML sign-up, sign-out, sign-in; concurrent replay fails; old pending logins rejected.
+- RED JUnit: both console storage versions pass one shared suite; a blank secret keeps the stored one.
+- RED: authorization, token and password-reset flows; one active signing key; seed script can be run twice.
+- Done when a PostgreSQL-only install passes every suite with no MongoDB running.
+
+## Needed from you
+
+- Before phase 4: should the service key keep full access, and are hidden fields omitted or an error?
+- Before phase 8: may the server hold the signing key when there is no `wsdbagent`?
