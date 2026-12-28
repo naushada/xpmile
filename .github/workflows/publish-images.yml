@@ -235,6 +235,19 @@ jobs:
       - name: Run offtarget tests (3 Mongo-dependent tests excluded by Dockerfile CMD)
         run: docker run --rm xpmile-test:ci
 
+      # Same job, so the required check covers these too.
+      - name: Run database tests against a throwaway MongoDB
+        run: |
+          docker network create dbtest
+          docker run -d --name test-mongo --network dbtest docker.io/library/mongo:7
+          for i in $(seq 30); do
+            docker exec test-mongo mongosh --quiet --eval 1 >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker run --rm --network dbtest \
+            -e XPMILE_TEST_MONGO_URI=mongodb://test-mongo:27017/datastore_test \
+            xpmile-test:ci timeout 300 ./offtarget-db
+
   wsdbagent:
     name: Publish xpmile-wsdbagent (multi-arch)
     # Now serialized after uniservice — wsdbagent's Dockerfile bakes in

@@ -311,6 +311,14 @@ Note: the collection is named `shipping`, not `shipment`. The URL path is `/api/
 
 ---
 
+## datastore module — database-neutral layer
+
+`modules/module/datastore/inc/`: `datastore.hpp` (`ds::IDataStore`) and `query.hpp` (`ds::Value`, `Filter`, `Change`, `Fields`). The MongoDB implementation is `ds::MongoStore` (`modules/module/mongodb/`), over `MongodbClient`'s connection pool. Design: `docs/design/sqldb/sqldb-design.md`. **Nothing calls it yet**: handlers still use `IMongodbClient` until phase 2.
+
+Tests: translation in `offtarget`; behaviour every store must have in `datastore/test/datastore_suite_test.cc` (`offtarget-db`, real database).
+
+---
+
 ## wsdbproxy module
 
 **Files:** `modules/module/wsdbproxy/inc/wsdbproxy.hpp`, `src/wsdbproxy.cpp`, `src/dbproto.cpp`, `src/wsframe.cpp`

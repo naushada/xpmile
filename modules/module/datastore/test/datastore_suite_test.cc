@@ -1,0 +1,181 @@
+// Behaviour every IDataStore must have (spec section 8). Runs against a real
+// database; SqlStore will run the same tests.
+#include "mongo_store.hpp"
+
+#include <atomic>
+#include <cstdlib>
+#include <set>
+#include <thread>
+
+#include <gtest/gtest.h>
+
+namespace {
+
+using ds::Change;
+using ds::Document;
+using ds::Filter;
+using ds::Status;
+using ds::Value;
+
+MongodbClient *client() {
+  static MongodbClient *c = []() -> MongodbClient * {
+    const char *uri = std::getenv("XPMILE_TEST_MONGO_URI");
+    return uri ? new MongodbClient(uri) : nullptr;
+  }();
+  return c;
+}
+
+class DataStore : public ::testing::Test {
+protected:
+  void SetUp() override {
+    // Failing, not skipping: a silent skip would pass CI without testing.
+    ASSERT_NE(nullptr, client()) << "set XPMILE_TEST_MONGO_URI";
+    store = std::make_unique<ds::MongoStore>(*client());
+    const std::string name =
+        ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    c = {"datastore_test", name};
+    store->remove(c, Filter::all());
+  }
+  std::string add(const Document &d) {
+    const auto r = store->insert_one(c, d);
+    EXPECT_TRUE(r.ok()) << r.error;
+    return r.value;
+  }
+  std::size_t count(const Filter &f) { return store->find_many(c, f).value.size(); }
+
+  std::unique_ptr<ds::IDataStore> store;
+  ds::Collection c;
+};
+
+TEST_F(DataStore, InsertGivesATextIdAndFindsIt) {
+  const auto id = add({{"name", "a"}});
+  ASSERT_FALSE(id.empty());
+  const auto r = store->find_one(c, Filter{}.equals("_id", id));
+  ASSERT_TRUE(r.ok()) << r.error;
+  EXPECT_EQ(Value(id), r.value.at("_id"));
+  EXPECT_EQ(Value("a"), r.value.at("name"));
+}
+
+TEST_F(DataStore, NoMatchIsEmptyNotAnError) {
+  EXPECT_EQ(Status::NotFound, store->find_one(c, Filter{}.equals("x", 1)).status);
+  const auto many = store->find_many(c, Filter{}.equals("x", 1));
+  EXPECT_EQ(Status::Ok, many.status);
+  EXPECT_TRUE(many.value.empty());
+}
+
+TEST_F(DataStore, TypesSurviveTheRoundTrip) {
+  const Document d = {{"b", true},
+                      {"i", std::int64_t{1} << 40},
+                      {"f", 1.5},
+                      {"s", "text"},
+                      {"t", ds::Timestamp{1700000000123}},
+                      {"d", ds::Decimal{"12.50"}},
+                      {"y", ds::Bytes{{0, 1, 255}}},
+                      {"a", ds::Array{1, "two", nullptr}},
+                      {"o", Document{{"k", "v"}}}};
+  const auto id = add(d);
+  auto r = store->find_one(c, Filter{}.equals("_id", id));
+  ASSERT_TRUE(r.ok()) << r.error;
+  r.value.erase("_id");
+  EXPECT_TRUE(d == r.value);
+}
+
+TEST_F(DataStore, Conditions) {
+  add({{"n", 1}, {"s", "a"}});
+  add({{"n", 2}, {"s", "b"}, {"extra", 1}});
+  add({{"n", 3}});
+  EXPECT_EQ(2u, count(Filter{}.one_of("n", {1, 3})));
+  EXPECT_EQ(0u, count(Filter{}.one_of("n", {})));
+  EXPECT_EQ(1u, count(Filter{}.at_least("n", 2).at_most("n", 2)));
+  EXPECT_EQ(2u, count(Filter{}.not_equal("s", "a"))); // missing counts
+  EXPECT_EQ(2u, count(Filter{}.absent("extra")));
+}
+
+TEST_F(DataStore, ArrayConditions) {
+  add({{"ids", ds::Array{Document{{"p", "g"}, {"s", "1"}},
+                         Document{{"p", "h"}, {"s", "2"}}}}});
+  // different elements satisfy separate conditions, but not one element
+  EXPECT_EQ(1u, count(Filter{}.equals("ids.p", "g").equals("ids.s", "2")));
+  EXPECT_EQ(0u, count(Filter{}.element("ids", Filter{}.equals("p", "g").equals("s", "2"))));
+  EXPECT_EQ(1u, count(Filter{}.element("ids", Filter{}.equals("p", "h").equals("s", "2"))));
+  EXPECT_EQ(0u, count(Filter{}.not_equal("ids.p", "g")));
+}
+
+TEST_F(DataStore, SelectedFields) {
+  add({{"keep", 1}, {"drop", 2}, {"o", Document{{"x", 1}, {"y", 2}}}});
+  auto only = store->find_one(c, {}, {{"keep", "o.x"}, {}});
+  ASSERT_TRUE(only.ok()) << only.error;
+  EXPECT_EQ(0u, only.value.count("drop"));
+  EXPECT_TRUE((Document{{"x", 1}} == std::get<Document>(only.value.at("o").v)));
+  auto without = store->find_one(c, {}, {{}, {"drop"}});
+  ASSERT_TRUE(without.ok()) << without.error;
+  EXPECT_EQ(0u, without.value.count("drop"));
+  EXPECT_EQ(1u, without.value.count("keep"));
+  EXPECT_EQ(Status::Invalid, store->find_one(c, {}, {{"a"}, {"b"}}).status);
+}
+
+TEST_F(DataStore, UpdateChangesAllMatching) {
+  add({{"g", 1}, {"o", Document{{"x", 1}, {"y", 2}}}});
+  add({{"g", 1}});
+  add({{"g", 2}});
+  const auto r = store->update(c, Filter{}.equals("g", 1),
+                               Change{}.set("o.x", 9).increment("n", 2).append("log", "e"));
+  ASSERT_TRUE(r.ok()) << r.error;
+  EXPECT_EQ(2u, r.value);
+  EXPECT_EQ(2u, count(Filter{}.equals("o.x", 9).equals("n", 2).equals("log", "e")));
+  EXPECT_EQ(1u, count(Filter{}.equals("o.y", 2))); // sibling field untouched
+}
+
+TEST_F(DataStore, EmptyFilterNeedsToBeExplicit) {
+  add({{"n", 1}});
+  EXPECT_EQ(Status::Invalid, store->update(c, {}, Change{}.set("n", 2)).status);
+  EXPECT_EQ(Status::Invalid, store->remove(c, {}).status);
+  EXPECT_EQ(1u, count(Filter{}.equals("n", 1)));
+  EXPECT_EQ(1u, store->update(c, Filter::all(), Change{}.set("n", 2)).value);
+  EXPECT_EQ(1u, store->remove(c, Filter::all()).value);
+}
+
+TEST_F(DataStore, InsertManyKeepsGoingPastADuplicate) {
+  const auto r = store->insert_many(
+      c, {{{"_id", "a"}}, {{"_id", "a"}}, {{"_id", "b"}}});
+  EXPECT_EQ(2u, r.value);
+  EXPECT_EQ(2u, count({}));
+  EXPECT_EQ(Status::Invalid, store->insert_one(c, {{"_id", "a"}}).status);
+}
+
+TEST_F(DataStore, OnlyOneCallerClaims) {
+  const auto id = add({{"code", "x"}});
+  std::atomic<int> winners{0};
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 20; ++i)
+    threads.emplace_back([&] {
+      const auto r = store->claim_once(c, id);
+      if (r.ok() && r.value) ++winners;
+    });
+  for (auto &t : threads) t.join();
+  EXPECT_EQ(1, winners.load());
+  EXPECT_FALSE(store->claim_once(c, "missing").value);
+}
+
+TEST_F(DataStore, NumbersNeverRepeat) {
+  std::vector<std::string> got(20);
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 20; ++i)
+    threads.emplace_back([&, i] { got[i] = store->next_number("T").value; });
+  for (auto &t : threads) t.join();
+  const std::set<std::string> unique(got.begin(), got.end());
+  EXPECT_EQ(20u, unique.size());
+  EXPECT_EQ(10u, got[0].size()); // "T" and nine digits
+}
+
+TEST_F(DataStore, Files) {
+  const std::vector<std::uint8_t> data = {1, 2, 3, 0, 4};
+  const auto id = store->put_file("datastore-test.bin", "application/x", data);
+  ASSERT_TRUE(id.ok()) << id.error;
+  EXPECT_EQ(data, store->get_file("datastore-test.bin").value);
+  EXPECT_EQ(data, store->get_file_by_id(id.value).value);
+  EXPECT_TRUE(store->remove_file(id.value).value);
+  EXPECT_EQ(Status::NotFound, store->get_file_by_id(id.value).status);
+}
+
+} // namespace

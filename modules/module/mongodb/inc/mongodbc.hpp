@@ -178,6 +178,9 @@ public:
   /// Override the active database name.
   void set_database(const std::string &dbName) { m_dbName = dbName; }
 
+  /// The connection pool, for ds::MongoStore; null if default-constructed.
+  mongocxx::pool *pool() { return m_pool.get(); }
+
   /// Return the connection URI string.
   const std::string &get_uri() const { return m_uri; }
 
