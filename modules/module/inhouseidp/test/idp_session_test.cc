@@ -15,6 +15,8 @@
 #include "mongodbc.hpp"
 #include "sso_session.hpp"  // sso::IClock
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -77,30 +79,29 @@ public:
 TEST(IdpSession, Create_PersistsToIdpSessionsAndReturnsSid) {
   MockMongodbClient db;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto sid = sm.create({"alice", "a@x.com", "Alice", "Customer"});
 
   ASSERT_FALSE(sid.empty());
-  ASSERT_EQ(db.creates.size(), 1u);
-  EXPECT_EQ(db.creates[0].db,   "idp");
-  EXPECT_EQ(db.creates[0].coll, "sessions");
-  auto doc = nlohmann::json::parse(db.creates[0].doc);
-  EXPECT_EQ(doc["_id"],          sid);
-  EXPECT_EQ(doc["accountCode"],  "alice");
-  EXPECT_EQ(doc["email"],        "a@x.com");
-  EXPECT_EQ(doc["name"],         "Alice");
-  EXPECT_EQ(doc["role"],         "Customer");
-  EXPECT_EQ(doc["createdAt"].get<std::int64_t>(),  1000);
-  EXPECT_EQ(doc["lastSeenAt"].get<std::int64_t>(), 1000);
-  EXPECT_EQ(doc["expiresAt"].get<std::int64_t>(),
-            1000 + idp::IdpSessionManager::kDefaultMaxAge);
+  ASSERT_EQ(store.at("idp.sessions").size(), 1u);
+  const ds::Document &s = store.at("idp.sessions")[0];
+  EXPECT_EQ(std::get<std::string>(s.at("_id").v), sid);
+  EXPECT_EQ(std::get<std::string>(s.at("accountCode").v), "alice");
+  EXPECT_EQ(std::get<std::string>(s.at("email").v), "a@x.com");
+  EXPECT_EQ(std::get<std::string>(s.at("name").v), "Alice");
+  EXPECT_EQ(std::get<std::string>(s.at("role").v), "Customer");
+  EXPECT_EQ(std::get<std::int64_t>(s.at("createdAt").v), 1000);
+  EXPECT_EQ(std::get<std::int64_t>(s.at("lastSeenAt").v), 1000);
+  EXPECT_EQ(std::get<std::int64_t>(s.at("expiresAt").v), 1000 + idp::IdpSessionManager::kDefaultMaxAge);
 }
 
 TEST(IdpSession, Create_SidIsCspRng_32Bytes_Base64url) {
   MockMongodbClient db;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto sid1 = sm.create({"a", "", "", ""});
   auto sid2 = sm.create({"a", "", "", ""});
   ASSERT_FALSE(sid1.empty());
@@ -114,17 +115,16 @@ TEST(IdpSession, Lookup_ValidSid_Returns_AuthContext) {
   MockMongodbClient db;
   TestClock clock;
   clock.now = 5000;
-  nlohmann::json stored = {
+
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
+  store.at("idp.sessions") = {{
       {"_id",         "S1"},
       {"accountCode", "alice"},
       {"email",       "a@x.com"},
       {"name",        "Alice"},
       {"role",        "Admin"},
-      {"expiresAt",   10000},
-  };
-  db.canned_get_document = stored.dump();
-
-  idp::IdpSessionManager sm(db, clock);
+      {"expiresAt",   std::int64_t{10000}}}};
   auto ctx = sm.lookup("S1");
 
   EXPECT_TRUE(ctx.valid);
@@ -138,8 +138,8 @@ TEST(IdpSession, Lookup_ValidSid_Returns_AuthContext) {
 TEST(IdpSession, Lookup_UnknownSid_Returns_Invalid) {
   MockMongodbClient db;
   TestClock clock;
-  db.canned_get_document = "";  // simulates "not found"
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto ctx = sm.lookup("nope");
   EXPECT_FALSE(ctx.valid);
 }
@@ -148,12 +148,11 @@ TEST(IdpSession, Lookup_ExpiredSession_Returns_Invalid) {
   MockMongodbClient db;
   TestClock clock;
   clock.now = 99999;
-  nlohmann::json stored = {
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
+  store.at("idp.sessions") = {{
       {"_id", "S1"}, {"accountCode", "alice"},
-      {"expiresAt", 10000},  // long past
-  };
-  db.canned_get_document = stored.dump();
-  idp::IdpSessionManager sm(db, clock);
+      {"expiresAt", std::int64_t{10000}}}};  // long past
   auto ctx = sm.lookup("S1");
   EXPECT_FALSE(ctx.valid);
 }
@@ -161,40 +160,51 @@ TEST(IdpSession, Lookup_ExpiredSession_Returns_Invalid) {
 TEST(IdpSession, Lookup_EmptySid_Returns_Invalid_WithoutDbHit) {
   MockMongodbClient db;
   TestClock clock;
-  db.canned_get_document = R"({"_id":"oops","accountCode":"a","expiresAt":99999})";
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto ctx = sm.lookup("");
   EXPECT_FALSE(ctx.valid);
-  EXPECT_TRUE(db.last_get_document_query.empty())
+  EXPECT_EQ(store.finds, 0)
       << "empty sid must short-circuit before any DB query";
 }
 
 TEST(IdpSession, Revoke_DeletesByIdInIdpSessionsCollection) {
   MockMongodbClient db;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
+  store.at("idp.sessions") = {{{"_id", "S1"}}, {{"_id", "S2"}}};
   sm.revoke("S1");
-  ASSERT_EQ(db.deletes.size(), 1u);
-  EXPECT_EQ(db.deletes[0].coll, "sessions");
-  auto filter = nlohmann::json::parse(db.deletes[0].doc);
-  EXPECT_EQ(filter["_id"], "S1");
+  ASSERT_EQ(store.at("idp.sessions").size(), 1u);
+  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id").v), "S2");
 }
 
 TEST(IdpSession, Revoke_EmptySid_NoOp) {
   MockMongodbClient db;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   sm.revoke("");
-  EXPECT_TRUE(db.deletes.empty());
+  EXPECT_EQ(store.removes, 0);
 }
 
 TEST(IdpSession, RevokeAllForAccount_DeletesByAccountCode) {
   MockMongodbClient db;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
+  store.at("idp.sessions") = {{{"_id", "S1"}, {"accountCode", "alice"}},
+                              {{"_id", "S2"}, {"accountCode", "bob"}},
+                              {{"_id", "S3"}, {"accountCode", "alice"}}};
   sm.revoke_all_for_account("alice");
-  ASSERT_EQ(db.deletes.size(), 1u);
-  EXPECT_EQ(db.deletes[0].coll, "sessions");
-  auto filter = nlohmann::json::parse(db.deletes[0].doc);
-  EXPECT_EQ(filter["accountCode"], "alice");
+  ASSERT_EQ(store.at("idp.sessions").size(), 1u);
+  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id").v), "S2");
+}
+
+TEST(IdpSession, Create_NotStored_ReturnsNoSid) {
+  TestClock clock;
+  ds::test::MemoryStore store;
+  store.down = true;
+  idp::IdpSessionManager sm(store, clock);
+  EXPECT_TRUE(sm.create({"alice", "", "", ""}).empty());
 }

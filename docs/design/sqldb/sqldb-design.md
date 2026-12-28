@@ -140,6 +140,8 @@ store.claim_once({"idp", "idp_codes"}, "abc");
 ### 2.2 Queries and changes
 
 - A **collection** is always named with its namespace (`xpmile` or `idp`).
+  On MongoDB, `xpmile` is the database the connection address names, whatever
+  it is called.
 - A **filter** is a list of conditions that must all hold: equals, one of,
   at least, at most, not equal, is absent, and "one array element matching all
   of these". There is no OR and there are no joins, because no caller needs them.

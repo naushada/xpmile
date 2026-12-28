@@ -331,7 +331,11 @@ Result<T> run(MongodbClient &client, const Collection &c, Op &&op) {
   }
   try {
     auto conn = client.pool()->acquire();
-    auto collection = conn->database(c.ns)[c.name];
+    // "xpmile" is the installation's own database, whatever the connection
+    // address calls it.
+    const std::string &main_db = client.get_database();
+    auto collection = conn->database(
+        c.ns == "xpmile" && !main_db.empty() ? main_db : c.ns)[c.name];
     op(collection, out);
   } catch (const BadInput &e) {
     out.status = Status::Invalid;

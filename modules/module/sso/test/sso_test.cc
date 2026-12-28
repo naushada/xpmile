@@ -40,6 +40,8 @@
 // Test doubles
 // ═══════════════════════════════════════════════════════════════════════════════
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 // Deterministic, settable time source.
@@ -425,7 +427,8 @@ TEST(SsoConfigTest, Parse_GroupRoleMap_DefaultsToDisabled_WhenAbsent) {
 TEST(SessionManagerTest, Create_WritesSessionDoc_ReturnsSid) {
   MockMongodbClient db;
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
 
   sso::NewSessionParams p;
   p.account_code = "acme-ops";
@@ -433,7 +436,7 @@ TEST(SessionManagerTest, Create_WritesSessionDoc_ReturnsSid) {
   p.auth_method  = sso::AuthMethod::Password;
 
   const std::string sid = sm.create_session(p);
-  EXPECT_EQ(db.lastCreateColl, "sessions");
+  ASSERT_EQ(store.at("xpmile.sessions").size(), 1u);
   EXPECT_FALSE(sid.empty());
   EXPECT_GE(sid.size(), 32u);  // ≥ 32 bytes of entropy, base64url-encoded
 }
@@ -441,7 +444,8 @@ TEST(SessionManagerTest, Create_WritesSessionDoc_ReturnsSid) {
 TEST(SessionManagerTest, Create_SidsAreUnique) {
   MockMongodbClient db;
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
 
   sso::NewSessionParams p;
   p.account_code = "acme-ops";
@@ -452,24 +456,25 @@ TEST(SessionManagerTest, Create_SetsExpiresAt_FromClock) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000000;
-  sso::SessionManager sm(db, clock, /*max_age=*/3600);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock, /*max_age=*/3600);
 
   sso::NewSessionParams p;
   p.account_code = "acme-ops";
   sm.create_session(p);
 
-  const nlohmann::json j = nlohmann::json::parse(db.lastCreateDoc);
-  EXPECT_EQ(j["expiresAt"].get<std::int64_t>(), 1000000 + 3600);
+  EXPECT_EQ(std::get<std::int64_t>(
+                store.at("xpmile.sessions").at(0).at("expiresAt").v),
+            1000000 + 3600);
 }
 
 TEST(SessionManagerTest, Lookup_ValidSid_ReturnsAuthContext) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"acme-ops","role":"Admin",)"
-      R"("authMethod":"oidc","createdAt":0,"lastSeenAt":0,"expiresAt":999999999})";
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "acme-ops"}, {"role", "Admin"}, {"authMethod", "oidc"}, {"createdAt", std::int64_t{0}}, {"lastSeenAt", std::int64_t{0}}, {"expiresAt", std::int64_t{999999999}}}};
 
   const sso::AuthContext ctx = sm.lookup("s1");
   EXPECT_TRUE(ctx.valid);
@@ -482,44 +487,43 @@ TEST(SessionManagerTest, Lookup_ExpiredSession_ReturnsInvalid) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"acme-ops","role":"Admin",)"
-      R"("authMethod":"password","expiresAt":500})";
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "acme-ops"}, {"role", "Admin"}, {"authMethod", "password"}, {"expiresAt", std::int64_t{500}}}};
   EXPECT_FALSE(sm.lookup("s1").valid);
 }
 
 TEST(SessionManagerTest, Lookup_UnknownSid_ReturnsInvalid) {
   MockMongodbClient db;
   FakeClock clock;
-  db.getDocumentResult = "";  // no such session
-  sso::SessionManager sm(db, clock);
+    ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
   EXPECT_FALSE(sm.lookup("nope").valid);
 }
 
 TEST(SessionManagerTest, Revoke_DeletesSessionDoc) {
   MockMongodbClient db;
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
 
+  store.at("xpmile.sessions") = {{{"_id", "s1"}}};
   sm.revoke("s1");
-  EXPECT_EQ(db.lastDeleteColl, "sessions");
-  EXPECT_NE(db.lastDeleteDoc.find("s1"), std::string::npos);
+  EXPECT_TRUE(store.at("xpmile.sessions").empty());
 }
 
 TEST(SessionManagerTest, Lookup_RefreshesLastSeen_AtMostOncePerMinute) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"a","role":"r",)"
-      R"("authMethod":"password","expiresAt":999999999})";
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "a"}, {"role", "r"}, {"authMethod", "password"}, {"expiresAt", std::int64_t{999999999}}}};
 
   sm.lookup("s1");
   clock.t = 1010;  // 10s later — within the 60s throttle window
   sm.lookup("s1");
-  EXPECT_EQ(db.updateCount, 1);
+  EXPECT_EQ(store.updates, 1);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -608,15 +612,14 @@ TEST(SessionManagerTest, Lookup_SecondCall_HitsCache_NoDbCall) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"acme-ops","role":"Admin",)"
-      R"("authMethod":"oidc","expiresAt":999999999})";
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "acme-ops"}, {"role", "Admin"}, {"authMethod", "oidc"}, {"expiresAt", std::int64_t{999999999}}}};
 
   ASSERT_TRUE(sm.lookup("s1").valid);  // cache miss — populates the cache
-  db.lastGetColl.clear();              // reset the spy
+  const int finds = store.finds;
   ASSERT_TRUE(sm.lookup("s1").valid);  // cache hit
-  EXPECT_TRUE(db.lastGetColl.empty())
+  EXPECT_EQ(store.finds, finds)
       << "second lookup must be served from the cache, not the DB";
 }
 
@@ -624,16 +627,15 @@ TEST(SessionManagerTest, Lookup_AfterCacheTtlExpiry_FallsThroughToDb) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"a","role":"r",)"
-      R"("authMethod":"password","expiresAt":999999999})";
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "a"}, {"role", "r"}, {"authMethod", "password"}, {"expiresAt", std::int64_t{999999999}}}};
 
   sm.lookup("s1");      // populates the cache
   clock.t = 1000 + 61;  // past the cache TTL (60s)
-  db.lastGetColl.clear();
+  const int finds = store.finds;
   sm.lookup("s1");
-  EXPECT_EQ(db.lastGetColl, "sessions")
+  EXPECT_EQ(store.finds, finds + 1)
       << "an expired cache entry must fall through and re-query the DB";
 }
 
@@ -641,14 +643,13 @@ TEST(SessionManagerTest, Revoke_PurgesCacheEntry) {
   MockMongodbClient db;
   FakeClock clock;
   clock.t = 1000;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"a","role":"r",)"
-      R"("authMethod":"password","expiresAt":999999999})";
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "a"}, {"role", "r"}, {"authMethod", "password"}, {"expiresAt", std::int64_t{999999999}}}};
 
   ASSERT_TRUE(sm.lookup("s1").valid);  // caches a valid session
   sm.revoke("s1");                     // deletes + purges the cache entry
-  db.getDocumentResult = "";           // DB no longer has the session
+  EXPECT_TRUE(store.at("xpmile.sessions").empty());
   EXPECT_FALSE(sm.lookup("s1").valid)
       << "after revoke, lookup must miss the cache and re-query the DB";
 }
@@ -1337,7 +1338,8 @@ TEST(SsoEndpointTest, Login_NonLocalReturnTo_Rejected) {
 TEST(SsoEndpointTest, Callback_SuccessfulClaims_CreatesSession_SetsCookie_302) {
   MockMongodbClient db;  // empty account lookups -> resolve_account JIT-creates
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
 
   MockIdentityProvider p;
   p.callbackResult.ok        = true;
@@ -1359,7 +1361,8 @@ TEST(SsoEndpointTest, Callback_SuccessfulClaims_CreatesSession_SetsCookie_302) {
 TEST(SsoEndpointTest, Callback_FailedClaims_NoSession_RedirectsToLoginError) {
   MockMongodbClient db;
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
 
   MockIdentityProvider p;
   p.callbackResult.ok = false;  // callback verification failed
@@ -1372,16 +1375,15 @@ TEST(SsoEndpointTest, Callback_FailedClaims_NoSession_RedirectsToLoginError) {
   EXPECT_EQ(r.status, 302);
   EXPECT_NE(r.location.find("/login"), std::string::npos);
   EXPECT_TRUE(r.set_cookie.empty());          // no session cookie
-  EXPECT_TRUE(db.lastCreateColl.empty());     // no session document written
+  EXPECT_TRUE(store.at("xpmile.sessions").empty());  // none written
 }
 
 TEST(SsoEndpointTest, Session_ValidCookie_ReturnsAccount) {
   MockMongodbClient db;
-  db.getDocumentResult =
-      R"({"_id":"s1","accountCode":"acme-ops","role":"Admin",)"
-      R"("authMethod":"oidc","expiresAt":9999999999})";
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
+  store.at("xpmile.sessions") = {{{"_id", "s1"}, {"accountCode", "acme-ops"}, {"role", "Admin"}, {"authMethod", "oidc"}, {"expiresAt", std::int64_t{9999999999}}}};
 
   const sso::SsoHttpResult r =
       sso::sso_session_info("xpmile_session=s1", sm);
@@ -1394,17 +1396,19 @@ TEST(SsoEndpointTest, Session_ValidCookie_ReturnsAccount) {
 TEST(SsoEndpointTest, Session_NoCookie_Returns401) {
   MockMongodbClient db;
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
   EXPECT_EQ(sso::sso_session_info("", sm).status, 401);
 }
 
 TEST(SsoEndpointTest, Logout_DeletesSession_ClearsCookie) {
   MockMongodbClient db;
   FakeClock clock;
-  sso::SessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, clock);
 
   const sso::SsoHttpResult r = sso::sso_logout("xpmile_session=s1", sm);
-  EXPECT_EQ(db.lastDeleteColl, "sessions");  // the session was revoked
+  EXPECT_EQ(store.removes, 1);  // the session was revoked
   EXPECT_NE(r.set_cookie.find("Max-Age=0"), std::string::npos);
 }
 
@@ -1953,7 +1957,8 @@ TEST_F(SamlCallbackTest, ValidResponse_ReturnsClaims) {
 TEST_F(SamlCallbackTest, RegistryRoutesPostCallback_ToSamlProvider) {
   // sso_complete_callback is the protocol-agnostic Phase C path: a SamlProvider
   // plugs in unchanged and the verified claims become a session + cookie.
-  sso::SessionManager sm(m_db, m_clock);
+  ds::test::MemoryStore store;
+  sso::SessionManager sm(store, m_clock);
   const sso::SsoHttpResult r = sso::sso_complete_callback(
       m_provider.get(), &m_config, m_signed_b64, "_req1", m_db, sm);
   EXPECT_EQ(r.status, 302);
@@ -2028,4 +2033,31 @@ TEST(PathSafetyTest, OrdinaryPaths_Accepted) {
   EXPECT_TRUE(sso::sso_path_is_safe("/webui/main.abc123.js"));
   EXPECT_TRUE(sso::sso_path_is_safe("/webui/a..b.png"));
   EXPECT_TRUE(sso::sso_path_is_safe("/api/v1/shipment/shipping"));
+}
+
+TEST(SessionManagerTest, Create_NotStored_ReturnsNoSid) {
+  FakeClock clock;
+  ds::test::MemoryStore store;
+  store.down = true;
+  sso::SessionManager sm(store, clock);
+  EXPECT_TRUE(sm.create_session({}).empty());
+}
+
+TEST(SsoEndpointTest, Callback_SessionNotStored_NoCookie) {
+  MockMongodbClient db;
+  FakeClock clock;
+  ds::test::MemoryStore store;
+  store.down = true;
+  sso::SessionManager sm(store, clock);
+  MockIdentityProvider p;
+  p.callbackResult.ok      = true;
+  p.callbackResult.subject = "idp|u1";
+  p.callbackResult.email   = "u1@corp.test";
+  sso::ProviderConfig cfg;
+  cfg.id           = "mock";
+  cfg.default_role = "Customer";
+  const sso::SsoHttpResult r =
+      sso::sso_complete_callback(&p, &cfg, "code", "state", db, sm);
+  EXPECT_TRUE(r.set_cookie.empty());
+  EXPECT_NE(r.location.find("error=session_failed"), std::string::npos);
 }

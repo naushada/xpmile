@@ -17,6 +17,8 @@
 #include "mongodbc.hpp"
 #include "sso_session.hpp"  // sso::IClock
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -117,7 +119,8 @@ TEST(IdpLogin, ValidCredentials_CreatesSession_Returns200_WithRedirectTo) {
   seed_valid_pending(db);
   seed_valid_account(db);
 
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto r = idp::login("alice", "pw",
                        "xpmile_idp_pending=RT1",
                        db, sm, verifier, clock);
@@ -139,13 +142,12 @@ TEST(IdpLogin, ValidCredentials_CreatesSession_Returns200_WithRedirectTo) {
   EXPECT_NE(r.set_cookie.find("xpmile_idp_session="),           std::string::npos);
 
   // Session was persisted.
-  ASSERT_EQ(db.creates.size(), 1u);
-  EXPECT_EQ(db.creates[0].db,   "idp");
-  EXPECT_EQ(db.creates[0].coll, "sessions");
-  auto sess = nlohmann::json::parse(db.creates[0].doc);
-  EXPECT_EQ(sess["accountCode"], "alice");
-  EXPECT_EQ(sess["email"],       "alice@x.com");
-  EXPECT_EQ(sess["role"],        "Customer");
+  EXPECT_TRUE(db.creates.empty());
+  ASSERT_EQ(store.at("idp.sessions").size(), 1u);
+  const ds::Document &s = store.at("idp.sessions")[0];
+  EXPECT_EQ(std::get<std::string>(s.at("accountCode").v), "alice");
+  EXPECT_EQ(std::get<std::string>(s.at("email").v), "alice@x.com");
+  EXPECT_EQ(std::get<std::string>(s.at("role").v), "Customer");
 
   // verifier was called with the right inputs.
   EXPECT_EQ(verifier.last_password, "pw");
@@ -156,7 +158,8 @@ TEST(IdpLogin, EmptyCredentials_Returns_400) {
   MockMongodbClient db;
   MockPasswordVerifier verifier;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto r = idp::login("", "", "xpmile_idp_pending=RT1",
                        db, sm, verifier, clock);
@@ -167,7 +170,8 @@ TEST(IdpLogin, MissingPendingAuthCookie_Returns_400) {
   MockMongodbClient db;
   MockPasswordVerifier verifier;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto r = idp::login("alice", "pw", /*cookie_header=*/"",
                        db, sm, verifier, clock);
@@ -179,7 +183,8 @@ TEST(IdpLogin, UnknownPendingAuth_Returns_400) {
   MockPasswordVerifier verifier;
   TestClock clock;
   // No seed → get_document returns empty.
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto r = idp::login("alice", "pw", "xpmile_idp_pending=RT1",
                        db, sm, verifier, clock);
@@ -194,7 +199,8 @@ TEST(IdpLogin, ExpiredPendingAuth_Returns_400) {
   seed_valid_pending(db, /*now=*/1000);  // expiresAt = 1600 — long past
   seed_valid_account(db);
 
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto r = idp::login("alice", "pw", "xpmile_idp_pending=RT1",
                        db, sm, verifier, clock);
   EXPECT_EQ(r.status, 400);
@@ -208,13 +214,14 @@ TEST(IdpLogin, WrongPassword_Returns_401_NoSessionCreated) {
   seed_valid_pending(db);
   seed_valid_account(db);
 
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto r = idp::login("alice", "wrong",
                        "xpmile_idp_pending=RT1",
                        db, sm, verifier, clock);
   EXPECT_EQ(r.status, 401);
   EXPECT_NE(r.body.find("invalid_credentials"), std::string::npos);
-  EXPECT_TRUE(db.creates.empty()) << "no session should have been created";
+  EXPECT_TRUE(store.at("idp.sessions").empty()) << "no session should have been created";
 }
 
 TEST(IdpLogin, UnknownAccount_Returns_401_SameAs_WrongPassword) {
@@ -224,7 +231,8 @@ TEST(IdpLogin, UnknownAccount_Returns_401_SameAs_WrongPassword) {
   seed_valid_pending(db);
   // No account seeded → get_document("account",...) returns empty.
 
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto r = idp::login("nonexistent", "pw",
                        "xpmile_idp_pending=RT1",
                        db, sm, verifier, clock);

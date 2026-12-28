@@ -15,6 +15,8 @@
 #include "mongodbc.hpp"
 #include "sso_session.hpp"
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -83,12 +85,14 @@ TEST(IdpEndSession, DeletesIdpSession_AndRedirectsTo_PostLogout) {
   MockMongodbClient db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   std::map<std::string, std::string> query = {
       {"client_id",                "xpmile-spa"},
       {"post_logout_redirect_uri", "https://marvel.app/login"},
   };
+  store.at("idp.sessions") = {{{"_id", "SID1"}}};
   auto r = idp::end_session(query, "xpmile_idp_session=SID1",
                               db, reg, sm);
   EXPECT_EQ(r.status, 302);
@@ -97,15 +101,15 @@ TEST(IdpEndSession, DeletesIdpSession_AndRedirectsTo_PostLogout) {
   EXPECT_NE(r.set_cookie.find("Max-Age=0"),           std::string::npos);
 
   // Session row was deleted.
-  ASSERT_EQ(db.deletes.size(), 1u);
-  EXPECT_EQ(db.deletes[0].coll, "sessions");
+  EXPECT_TRUE(store.at("idp.sessions").empty());
 }
 
 TEST(IdpEndSession, UnregisteredPostLogoutUri_Returns_400) {
   MockMongodbClient db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   std::map<std::string, std::string> query = {
       {"client_id",                "xpmile-spa"},
@@ -120,7 +124,8 @@ TEST(IdpEndSession, NoCookie_StillReturns_302_AndExpiresCookie) {
   MockMongodbClient db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   std::map<std::string, std::string> query = {
       {"client_id",                "xpmile-spa"},
@@ -131,14 +136,15 @@ TEST(IdpEndSession, NoCookie_StillReturns_302_AndExpiresCookie) {
   EXPECT_EQ(r.location, "https://marvel.app/login");
   EXPECT_NE(r.set_cookie.find("Max-Age=0"), std::string::npos);
   // No session row to delete.
-  EXPECT_TRUE(db.deletes.empty());
+  EXPECT_EQ(store.removes, 0);
 }
 
 TEST(IdpEndSession, NoPostLogoutUri_DefaultsTo_Login) {
   MockMongodbClient db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto r = idp::end_session({}, "xpmile_idp_session=SID1", db, reg, sm);
   EXPECT_EQ(r.status, 302);
@@ -149,7 +155,8 @@ TEST(IdpEndSession, PostLogoutWithoutClientId_Returns_400) {
   MockMongodbClient db;
   TestClock clock;
   auto reg = registry_with_post_logout(db, "https://marvel.app/login");
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   std::map<std::string, std::string> query = {
       {"post_logout_redirect_uri", "https://marvel.app/login"},

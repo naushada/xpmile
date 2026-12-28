@@ -17,6 +17,8 @@
 #include "idp_userinfo.hpp"
 #include "wsdb_jwt_signer.hpp"
 #include "json.hpp"
+#include "mongo_store.hpp"
+#include "ws_store.hpp"
 #include "saml_provider.hpp"
 #include "sso_cookie.hpp"
 #include "sso_endpoints.hpp"
@@ -1000,12 +1002,17 @@ std::string MicroService::handle_account_login_POST(std::string &in,
     // A local SessionManager is fine here: create_session only writes the
     // session document — it touches no shared cache state.
     sso::SystemClock clock;
-    sso::SessionManager sm(dbInst, clock);
+    ds::IDataStore *store = data_store();
+    if (!store)
+      throw std::runtime_error("no data store");
+    sso::SessionManager sm(*store, clock);
     sso::NewSessionParams params;
     params.account_code = userId;
     params.role         = role;
     params.auth_method  = sso::AuthMethod::Password;
     const std::string sid = sm.create_session(params);
+    if (sid.empty())
+      throw std::runtime_error("session not stored");
 
     return attach_set_cookie(build_responseOK(account.dump()),
                              sso::build_session_cookie(sid));
@@ -1852,6 +1859,10 @@ std::string MicroService::attach_set_cookie(const std::string &response,
          response.substr(hdr_end);
 }
 
+ds::IDataStore *MicroService::data_store() {
+  return m_parent ? &m_parent->dataStore() : m_testStore;
+}
+
 sso::AuthContext MicroService::resolve_session(const std::string &cookie_header,
                                                sso::SessionManager &sm) {
   const std::string sid = sso::parse_session_cookie(cookie_header);
@@ -2075,7 +2086,7 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     // session manager — both cheap, no per-process state to plumb.
     idp::IdpClientRegistry reg = m_parent->idpClientRegistry();
     sso::SystemClock clock;
-    idp::IdpSessionManager sm(dbInst, clock);
+    idp::IdpSessionManager sm(*data_store(), clock);
     std::map<std::string, std::string> q;
     for (const char *k : {"response_type", "client_id", "redirect_uri",
                             "scope", "state", "nonce",
@@ -2099,7 +2110,7 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
     }
     idp::IdpClientRegistry reg = m_parent->idpClientRegistry();
     sso::SystemClock clock;
-    idp::IdpSessionManager sm(dbInst, clock);
+    idp::IdpSessionManager sm(*data_store(), clock);
     std::map<std::string, std::string> q;
     for (const char *k : {"client_id", "post_logout_redirect_uri"}) {
       std::string v = http.get_element(k);
@@ -2109,11 +2120,17 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
                             dbInst, reg, sm);
 
   } else if (method == "POST" && uri == "/api/v1/idp/login") {
+    if (!data_store()) {
+      json err = {{"status", "failure"},
+                  {"cause", "IdP not available — server not started"},
+                  {"error", 500}};
+      return build_responseERROR(err.dump(), "500 Internal Server Error");
+    }
     // Form fields: user + password, body is application/x-www-form-
     // urlencoded (the ui-idp SPA POSTs that shape; see Phase F).
     const std::string body = http.body();
     sso::SystemClock clock;
-    idp::IdpSessionManager sm(dbInst, clock);
+    idp::IdpSessionManager sm(*data_store(), clock);
     idp::PbkdfPasswordVerifier verifier;
     res = idp::login(sso_form_field(body, "user"),
                        sso_form_field(body, "password"),
@@ -2158,9 +2175,15 @@ std::string MicroService::handle_idp(std::string &in, IMongodbClient &dbInst) {
                                dbInst, sender, clock, cfg);
 
   } else if (method == "POST" && uri == "/api/v1/idp/password/reset_confirm") {
+    if (!data_store()) {
+      json err = {{"status", "failure"},
+                  {"cause", "IdP not available — server not started"},
+                  {"error", 500}};
+      return build_responseERROR(err.dump(), "500 Internal Server Error");
+    }
     const std::string body = http.body();
     sso::SystemClock clock;
-    idp::IdpSessionManager sm(dbInst, clock);
+    idp::IdpSessionManager sm(*data_store(), clock);
     idp::PbkdfPasswordHasher hasher;
     idp::PasswordResetConfig cfg;
     cfg.portal_base_url = issuer;
@@ -2560,8 +2583,10 @@ WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
   }
 
   // mMongodbc = new MongodbClient(uri);
-  mMongodbc = std::make_unique<MongodbClient>(uri);
-  m_sessionManager = std::make_unique<sso::SessionManager>(*mMongodbc, m_clock);
+  auto local = std::make_unique<MongodbClient>(uri);
+  m_store   = std::make_unique<ds::MongoStore>(*local);
+  mMongodbc = std::move(local);
+  m_sessionManager = std::make_unique<sso::SessionManager>(*m_store, m_clock);
   init_sso();
   init_idp();
 
@@ -2609,10 +2634,11 @@ WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
 
   m_stopMe    = false;
   mMongodbc   = std::move(db);
-  m_sessionManager = std::make_unique<sso::SessionManager>(*mMongodbc, m_clock);
+  m_wsDbServer = std::move(wsServer);
+  m_store = std::make_unique<ds::WsStore>(*m_wsDbServer);
+  m_sessionManager = std::make_unique<sso::SessionManager>(*m_store, m_clock);
   init_sso();
   init_idp();
-  m_wsDbServer = std::move(wsServer);
   m_semaphore = std::make_unique<ACE_Semaphore>();
 
   if (m_wsDbServer && m_wsDbServer->open() == -1) {

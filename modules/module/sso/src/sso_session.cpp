@@ -3,15 +3,21 @@
 #include <chrono>
 #include <utility>
 
-#include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
 #include "sso_util.hpp"
 
 namespace sso {
 
 namespace {
 
-constexpr const char *kSessionsCollection = "sessions";
+const ds::Collection kSessions{"xpmile", "sessions"};
+
+std::string text(const ds::Document &d, const char *key) {
+  const auto it = d.find(key);
+  if (it == d.end()) return {};
+  const auto *s = std::get_if<std::string>(&it->second.v);
+  return s ? *s : std::string{};
+}
 
 // lastSeenAt is refreshed at most once per this many seconds, per session.
 constexpr std::int64_t kLastSeenThrottleSecs = 60;
@@ -39,7 +45,7 @@ std::int64_t SystemClock::now_unix() const {
       .count();
 }
 
-SessionManager::SessionManager(IMongodbClient &db, IClock &clock, long max_age)
+SessionManager::SessionManager(ds::IDataStore &db, IClock &clock, long max_age)
     : m_db(db), m_clock(clock), m_max_age(max_age), m_cache(clock) {}
 
 std::string SessionManager::create_session(const NewSessionParams &params) {
@@ -50,20 +56,21 @@ std::string SessionManager::create_session(const NewSessionParams &params) {
   // Time fields are stored as Unix epoch seconds: the security-critical expiry
   // check happens at lookup time on this value. A MongoDB TTL index (which
   // needs a BSON Date) is a separate cleanup concern, wired in mongo-init.js.
-  nlohmann::json doc;
-  doc["_id"]         = sid;
-  doc["accountCode"] = params.account_code;
-  doc["role"]        = params.role;
-  doc["authMethod"]  = auth_method_to_string(params.auth_method);
-  doc["provider"]    = params.provider;
-  doc["subject"]     = params.subject;
-  doc["createdAt"]   = now;
-  doc["lastSeenAt"]  = now;
-  doc["expiresAt"]   = now + m_max_age;
+  ds::Document doc{
+      {"_id", sid},
+      {"accountCode", params.account_code},
+      {"role", params.role},
+      {"authMethod", auth_method_to_string(params.auth_method)},
+      {"provider", params.provider},
+      {"subject", params.subject},
+      {"createdAt", now},
+      {"lastSeenAt", now},
+      {"expiresAt", now + m_max_age},
+  };
   if (!params.idp_refresh_token.empty())
-    doc["idpRefreshToken"] = params.idp_refresh_token;
+    doc.emplace("idpRefreshToken", params.idp_refresh_token);
 
-  m_db.create_document(m_db.get_database(), kSessionsCollection, doc.dump());
+  if (!m_db.insert_one(kSessions, doc).ok()) return {};
   return sid;
 }
 
@@ -74,24 +81,20 @@ AuthContext SessionManager::lookup(const std::string &sid) {
   if (std::optional<AuthContext> cached = m_cache.get(sid))
     return *cached;
 
-  nlohmann::json query;
-  query["_id"] = sid;
-  const std::string raw =
-      m_db.get_document(kSessionsCollection, query.dump(), "{}");
-  if (raw.empty()) return ctx;  // unknown session
+  const auto found =
+      m_db.find_one(kSessions, ds::Filter{}.equals("_id", sid));
+  if (!found.ok()) return ctx;  // unknown session, or no database
 
-  nlohmann::json j =
-      nlohmann::json::parse(raw, nullptr, /*allow_exceptions=*/false);
-  if (j.is_discarded() || !j.is_object()) return ctx;
-
-  const std::int64_t expires = j.value("expiresAt", std::int64_t{0});
-  if (expires <= m_clock.now_unix()) return ctx;  // expired
+  const auto it = found.value.find("expiresAt");
+  const auto *expires = it == found.value.end()
+                            ? nullptr
+                            : std::get_if<std::int64_t>(&it->second.v);
+  if (!expires || *expires <= m_clock.now_unix()) return ctx;  // expired
 
   ctx.valid        = true;
-  ctx.account_code = j.value("accountCode", std::string{});
-  ctx.role         = j.value("role", std::string{});
-  ctx.auth_method =
-      auth_method_from_string(j.value("authMethod", std::string{"password"}));
+  ctx.account_code = text(found.value, "accountCode");
+  ctx.role         = text(found.value, "role");
+  ctx.auth_method  = auth_method_from_string(text(found.value, "authMethod"));
 
   m_cache.put(sid, ctx);
   maybe_refresh_last_seen(sid);
@@ -101,9 +104,7 @@ AuthContext SessionManager::lookup(const std::string &sid) {
 void SessionManager::revoke(const std::string &sid) {
   if (sid.empty()) return;
   m_cache.erase(sid);  // synchronous purge — logout must take effect at once
-  nlohmann::json filter;
-  filter["_id"] = sid;
-  m_db.delete_document(kSessionsCollection, filter.dump());
+  m_db.remove(kSessions, ds::Filter{}.equals("_id", sid));
 }
 
 void SessionManager::maybe_refresh_last_seen(const std::string &sid) {
@@ -115,11 +116,8 @@ void SessionManager::maybe_refresh_last_seen(const std::string &sid) {
       return;
     m_last_refresh[sid] = now;
   }
-  nlohmann::json filter;
-  filter["_id"] = sid;
-  nlohmann::json update;
-  update["$set"]["lastSeenAt"] = now;
-  m_db.update_collection(kSessionsCollection, filter.dump(), update.dump());
+  m_db.update(kSessions, ds::Filter{}.equals("_id", sid),
+              ds::Change{}.set("lastSeenAt", now));
 }
 
 // ── SessionCache ──────────────────────────────────────────────────────────

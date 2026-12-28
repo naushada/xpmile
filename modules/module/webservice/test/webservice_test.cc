@@ -7,6 +7,8 @@
 // MockMongodbClient — test double for IMongodbClient
 // ═══════════════════════════════════════════════════════════════════════════════
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 class MockMongodbClient : public IMongodbClient {
@@ -989,12 +991,15 @@ TEST(ResponseBuilderTest, Response_CanAttachSetCookie)
 TEST(SessionMiddlewareTest, ValidCookie_AttachesAuthContext)
 {
     MockMongodbClient db;
-    db.getDocumentResult =
-        R"({"_id":"s1","accountCode":"acme-ops","role":"Admin",)"
-        R"("authMethod":"oidc","expiresAt":999999999})";
     FakeClock clock;
     clock.t = 1000;
-    sso::SessionManager sm(db, clock);
+    ds::test::MemoryStore store;
+    sso::SessionManager sm(store, clock);
+    store.at("xpmile.sessions") = {{{"_id", "s1"},
+                                    {"accountCode", "acme-ops"},
+                                    {"role", "Admin"},
+                                    {"authMethod", "oidc"},
+                                    {"expiresAt", std::int64_t{999999999}}}};
 
     const sso::AuthContext ctx =
         MicroService::resolve_session("xpmile_session=s1", sm);
@@ -1007,7 +1012,8 @@ TEST(SessionMiddlewareTest, NoCookie_LeavesAuthContextEmpty)
 {
     MockMongodbClient db;
     FakeClock clock;
-    sso::SessionManager sm(db, clock);
+    ds::test::MemoryStore store;
+    sso::SessionManager sm(store, clock);
     EXPECT_FALSE(MicroService::resolve_session("", sm).valid);
 }
 
@@ -1016,7 +1022,8 @@ TEST(SessionMiddlewareTest, InvalidCookie_LeavesAuthContextEmpty)
     MockMongodbClient db;
     db.getDocumentResult = "";  // no such session
     FakeClock clock;
-    sso::SessionManager sm(db, clock);
+    ds::test::MemoryStore store;
+    sso::SessionManager sm(store, clock);
     EXPECT_FALSE(
         MicroService::resolve_session("xpmile_session=bogus", sm).valid);
 }
@@ -1029,6 +1036,8 @@ TEST(AccountLoginSessionTest, ValidLogin_CreatesSession_SetsCookie)
 {
     MicroService e;
     MockMongodbClient db;
+    ds::test::MemoryStore store;
+    e.set_data_store(store);
     const std::string hash = MongodbClient::hash_password("secret");
     // passwordHash inside loginCredentials — the schema handle_account_login_POST
     // actually reads.
@@ -1042,9 +1051,27 @@ TEST(AccountLoginSessionTest, ValidLogin_CreatesSession_SetsCookie)
 
     EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 200 OK"));
     EXPECT_NE(std::string::npos, rsp.find("Set-Cookie: xpmile_session="));
-    EXPECT_EQ(db.lastCreateColl, "sessions");
-    EXPECT_NE(std::string::npos,
-              db.lastCreateDoc.find("\"authMethod\":\"password\""));
+    ASSERT_EQ(store.at("xpmile.sessions").size(), 1u);
+    EXPECT_EQ(std::get<std::string>(
+                  store.at("xpmile.sessions")[0].at("authMethod").v),
+              "password");
+}
+
+TEST(AccountLoginSessionTest, SessionNotStored_Is500_NoCookie)
+{
+    MicroService e;
+    MockMongodbClient db;
+    ds::test::MemoryStore store;
+    store.down = true;
+    e.set_data_store(store);
+    db.getDocumentResult =
+        "{\"loginCredentials\":{\"accountCode\":\"admin\",\"passwordHash\":\"" +
+        MongodbClient::hash_password("secret") + "\"}}";
+    std::string req = make_post("/api/v1/account/login",
+                                "{\"userId\":\"admin\",\"password\":\"secret\"}");
+    const std::string rsp = e.handle_account_login_POST(req, db);
+    EXPECT_NE(std::string::npos, rsp.find("HTTP/1.1 500"));
+    EXPECT_EQ(std::string::npos, rsp.find("Set-Cookie"));
 }
 
 TEST(AccountLoginSessionTest, FailedLogin_NoSession_NoCookie)

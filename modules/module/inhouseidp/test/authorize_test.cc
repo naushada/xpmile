@@ -17,6 +17,8 @@
 #include "mongodbc.hpp"
 #include "sso_session.hpp"  // sso::IClock
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -111,7 +113,8 @@ TEST(IdpAuthorize, RejectsMissingClientId) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto q = valid_query();
   q.erase("client_id");
@@ -123,7 +126,8 @@ TEST(IdpAuthorize, RejectsUnknownClientId) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q["client_id"] = "unknown";
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -135,7 +139,8 @@ TEST(IdpAuthorize, RejectsUnregisteredRedirectUri) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q["redirect_uri"] = "https://evil.com/cb";
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -146,7 +151,8 @@ TEST(IdpAuthorize, RejectsResponseTypeOtherThanCode) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q["response_type"] = "token";
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -158,7 +164,8 @@ TEST(IdpAuthorize, RejectsMissingPKCEChallenge) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q["code_challenge"] = "";
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -169,7 +176,8 @@ TEST(IdpAuthorize, RejectsCodeChallengeMethodOtherThanS256) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q["code_challenge_method"] = "plain";
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -180,7 +188,8 @@ TEST(IdpAuthorize, RejectsMissingOpenidScope) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q["scope"] = "email profile";
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -192,7 +201,8 @@ TEST(IdpAuthorize, RequiresState_CsrfDefense) {
   MockMongodbClient db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto q = valid_query();
   q.erase("state");
   auto r = idp::authorize(q, "", db, reg, sm, clock);
@@ -206,7 +216,8 @@ TEST(IdpAuthorize, NoSession_PersistsPendingAuth_AndRedirectsToLogin) {
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   clock.now = 1000;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   auto r = idp::authorize(valid_query(), /*cookie_header=*/"", db, reg, sm, clock);
 
@@ -233,18 +244,17 @@ TEST(IdpAuthorize, ValidSession_MintsCode_AndRedirectsToRp) {
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   clock.now = 1000;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   // Seed a valid session for "SID1".
-  nlohmann::json session = {
+  store.at("idp.sessions") = {{
       {"_id",         "SID1"},
       {"accountCode", "alice"},
       {"email",       "alice@x.com"},
       {"name",        "Alice"},
       {"role",        "Customer"},
-      {"expiresAt",   99999},
-  };
-  db.canned_get_document["sessions"] = session.dump();
+      {"expiresAt",   std::int64_t{99999}}}};
 
   auto r = idp::authorize(valid_query(),
                             "xpmile_idp_session=SID1",
@@ -278,12 +288,11 @@ TEST(IdpAuthorize, ExpiredSession_TreatedAsNoSession) {
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   clock.now = 1000000;  // very far in the future
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
-  nlohmann::json session = {
-      {"_id", "SID1"}, {"accountCode", "alice"}, {"expiresAt", 500},
-  };
-  db.canned_get_document["sessions"] = session.dump();
+  store.at("idp.sessions") = {{
+      {"_id", "SID1"}, {"accountCode", "alice"}, {"expiresAt", std::int64_t{500}}}};
 
   auto r = idp::authorize(valid_query(),
                             "xpmile_idp_session=SID1",

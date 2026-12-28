@@ -185,6 +185,8 @@ add_executable(offtarget-db
     ../modules/module/wsdbproxy/src/dbproto.cpp
     ../modules/module/wsdbproxy/src/ws_store.cpp
     ../modules/module/datastore/src/wire.cpp
+    ../modules/module/sso/src/sso_session.cpp
+    ../modules/module/sso/src/sso_util.cpp
     ../modules/module/datastore/test/datastore_suite_test.cc)
 target_link_libraries(offtarget-db
     gtest_main gtest pthread bsoncxx mongocxx ACE ssl crypto)

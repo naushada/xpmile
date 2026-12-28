@@ -20,6 +20,8 @@
 #include "mongodbc.hpp"
 #include "sso_session.hpp"
 
+#include "../../datastore/test/memory_store.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -205,7 +207,8 @@ TEST(PasswordResetConfirm, ValidToken_UpdatesPassword_DeletesToken) {
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock; clock.now = 1000;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
 
   seed_reset_token(db, "RT1", "alice", /*expires_at=*/99999);
 
@@ -242,7 +245,8 @@ TEST(PasswordResetConfirm, UnknownToken_Returns_400) {
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   // No seed → token lookup returns empty.
   auto r = idp::reset_confirm("UNKNOWN", "newpassword123",
                                 db, hasher, sm, clock, test_cfg());
@@ -254,7 +258,8 @@ TEST(PasswordResetConfirm, ExpiredToken_Returns_400) {
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock; clock.now = 99999;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   seed_reset_token(db, "RT1", "alice", /*expires_at=*/500);
   auto r = idp::reset_confirm("RT1", "newpassword123",
                                 db, hasher, sm, clock, test_cfg());
@@ -266,7 +271,8 @@ TEST(PasswordResetConfirm, MissingToken_Returns_400) {
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   auto r = idp::reset_confirm("", "newpassword123",
                                 db, hasher, sm, clock, test_cfg());
   EXPECT_EQ(r.status, 400);
@@ -276,7 +282,8 @@ TEST(PasswordResetConfirm, PasswordTooShort_Returns_400) {
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   seed_reset_token(db, "RT1", "alice", /*expires_at=*/99999);
   auto r = idp::reset_confirm("RT1", "short",
                                 db, hasher, sm, clock, test_cfg());
@@ -292,7 +299,8 @@ TEST(PasswordResetConfirm, AccountGone_BetweenTokenAndUpdate_Returns_400) {
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   seed_reset_token(db, "RT1", "alice", /*expires_at=*/99999);
   db.update_returns = false;  // account update finds 0 docs
   auto r = idp::reset_confirm("RT1", "newpassword123",
@@ -305,25 +313,21 @@ TEST(PasswordResetConfirm, AccountGone_BetweenTokenAndUpdate_Returns_400) {
 TEST(PasswordResetConfirm, SuccessfulReset_RevokesAllSessions) {
   // Verify that reset_confirm triggers session revocation by checking
   // for the underlying delete on `sessions` with an accountCode filter.
-  // (IdpSessionManager::revoke_all_for_account uses delete_document with
-  //  {accountCode: ...} so the on-prem mongo deletes every matching row.)
+  // Only alice's sessions may go.
   MockMongodbClient db;
   MockHasher hasher;
   TestClock clock;
-  idp::IdpSessionManager sm(db, clock);
+  ds::test::MemoryStore store;
+  idp::IdpSessionManager sm(store, clock);
   seed_reset_token(db, "RT1", "alice", /*expires_at=*/99999);
+
+  store.at("idp.sessions") = {{{"_id", "S1"}, {"accountCode", "alice"}},
+                              {{"_id", "S2"}, {"accountCode", "bob"}}};
 
   auto r = idp::reset_confirm("RT1", "newpassword123",
                                 db, hasher, sm, clock, test_cfg());
   ASSERT_EQ(r.status, 200);
 
-  bool saw_session_revoke = false;
-  for (const auto &d : db.deletes) {
-    if (d.coll == "sessions" &&
-        d.doc.find("\"accountCode\":\"alice\"") != std::string::npos) {
-      saw_session_revoke = true;
-    }
-  }
-  EXPECT_TRUE(saw_session_revoke)
-      << "expected a delete_document call on `sessions` filtered by accountCode";
+  ASSERT_EQ(store.at("idp.sessions").size(), 1u);
+  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id").v), "S2");
 }
