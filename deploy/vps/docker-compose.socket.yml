@@ -1,0 +1,34 @@
+# DB_SOCKET=1: the database has no network at all and the app reaches it through
+# a Unix socket that only group 10010 can use. See README.md.
+services:
+  mongodb:
+    network_mode: none
+    environment:
+      # where backup.sh, restore.sh and start.sh connect, inside this container
+      XPMILE_DB_URI: "mongodb://%2Frun%2Fxpmile-db%2Fmongodb-27017.sock/"
+    # Own the socket folder as mongodb:10010; setgid makes the socket inherit
+    # the group.
+    entrypoint:
+      - bash
+      - -c
+      - install -d -o mongodb -g 10010 -m 2750 /run/xpmile-db && exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - mongod
+      - --unixSocketPrefix=/run/xpmile-db
+      - --filePermissions=0770
+      - --bind_ip=/run/xpmile-db/mongodb-27017.sock
+    volumes:
+      - db-socket:/run/xpmile-db
+  xpmile-app:
+    user: "10001:10010"
+    environment:
+      ARGS: >-
+        --server-worker 5
+        --mongo-db-name xpmile
+        --mongo-db-connection-pool 20
+        --mongo-db-uri mongodb://xpmile:${APP_PASS}@%2Frun%2Fxpmile-db%2Fmongodb-27017.sock/xpmile?authSource=admin
+    volumes:
+      - db-socket:/run/xpmile-db
+volumes:
+  db-socket:

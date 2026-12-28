@@ -23,6 +23,19 @@ the problem:
     sudo sh -c '. /opt/xpmile/.env; RESTIC_REPOSITORY="$BACKUP_URL" RESTIC_PASSWORD="$BACKUP_PASSWORD" restic --no-cache snapshots'
     sudo /opt/xpmile/restore.sh --remote <snapshot id>
 
+## Database on a Unix socket
+
+Set `DB_SOCKET=1` in `.env` and run `sudo /opt/xpmile/start.sh`. The database
+then has no network at all, the app runs as a non-root user, and only group
+10010 can use the socket. The data stays where it is; clear the setting and run
+`start.sh` again to go back.
+
+The host's root user, and anyone who can run containers, can still reach the
+database. Always use `start.sh`: a plain `docker compose up` leaves the override
+out and puts the database back on the network.
+
+`./test-socket.sh` checks all of this in throwaway containers.
+
 ## Move to another VPS
 1. New server: install Docker with the compose plugin, and python3.
 2. Old server: `cd /opt/xpmile && sudo docker compose stop xpmile-app && sudo ./backup.sh`
