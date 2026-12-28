@@ -58,7 +58,7 @@ struct Untouched : ds::IDataStore {
 };
 
 std::int64_t status_of(const std::vector<std::uint8_t> &reply) {
-  return std::get<std::int64_t>(ds::mongo_decode(reply).at("status").v);
+  return std::get<std::int64_t>(ds::mongo_decode(reply).at("status"));
 }
 
 TEST(Wire, BadRequestsReachNoStore) {

@@ -40,13 +40,13 @@ void check_path(const std::string &path) {
 
 /// Keys of stored documents are plain names.
 void check_stored(const Value &v) {
-  if (const auto *doc = std::get_if<Document>(&v.v)) {
+  if (const auto *doc = std::get_if<Document>(&v)) {
     for (const auto &[key, child] : *doc) {
       if (key.empty() || key[0] == '$' || key.find('.') != std::string::npos)
         throw BadInput("bad field name");
       check_stored(child);
     }
-  } else if (const auto *arr = std::get_if<Array>(&v.v)) {
+  } else if (const auto *arr = std::get_if<Array>(&v)) {
     for (const auto &child : *arr)
       check_stored(child);
   }
@@ -88,7 +88,7 @@ template <typename Put> void with_bson(const Value &value, Put &&put) {
           put(bsoncxx::types::b_document{doc.view()});
         }
       },
-      value.v);
+      value.base());
 }
 
 void add(basic::document &doc, const std::string &key, const Value &v) {
@@ -161,7 +161,7 @@ template <typename Element> Value from_bson(const Element &e) {
 
 /// An id written before this layer is an ObjectId: match both forms.
 bool looks_like_object_id(const Value &v) {
-  const auto *s = std::get_if<std::string>(&v.v);
+  const auto *s = std::get_if<std::string>(&v);
   return s && s->size() == 24 &&
          s->find_first_not_of("0123456789abcdef") == std::string::npos;
 }
@@ -180,7 +180,7 @@ basic::document condition_document(const Filter::Condition &c) {
       with_bson(v, [&](const auto &b) { ids.append(b); });
       if (looks_like_object_id(v)) {
         ids.append(bsoncxx::types::b_oid{
-            bsoncxx::oid{std::get<std::string>(v.v)}});
+            bsoncxx::oid{std::get<std::string>(v)}});
         any_oid = true;
       }
     }
@@ -311,7 +311,7 @@ Document with_id(const Document &d) {
   const auto it = out.find("_id");
   if (it == out.end())
     out.emplace("_id", Value(bsoncxx::oid{}.to_string()));
-  else if (!std::holds_alternative<std::string>(it->second.v))
+  else if (!std::holds_alternative<std::string>(it->second))
     throw BadInput("_id must be text");
   check_stored(Value(out));
   return out;
@@ -432,7 +432,7 @@ Result<std::string> MongoStore::insert_one(const Collection &c,
   return run<std::string>(m_client, c, [&](auto &collection, auto &out) {
     const Document doc = with_id(d);
     collection.insert_one(to_bson(doc).view());
-    out.value = std::get<std::string>(doc.at("_id").v);
+    out.value = std::get<std::string>(doc.at("_id"));
   });
 }
 

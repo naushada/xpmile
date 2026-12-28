@@ -13,7 +13,7 @@ ds::Collection sessions() {
 std::string text(const ds::Document &d, const char *key) {
   const auto it = d.find(key);
   if (it == d.end()) return {};
-  const auto *s = std::get_if<std::string>(&it->second.v);
+  const auto *s = std::get_if<std::string>(&it->second);
   return s ? *s : std::string{};
 }
 
@@ -53,7 +53,7 @@ IdpAuthContext IdpSessionManager::lookup(const std::string &sid) {
   const auto it = found.value.find("expiresAt");
   const auto *expires_at = it == found.value.end()
                                ? nullptr
-                               : std::get_if<std::int64_t>(&it->second.v);
+                               : std::get_if<std::int64_t>(&it->second);
   if (expires_at && *expires_at > 0 && m_clock.now_unix() >= *expires_at)
     return ctx;
 

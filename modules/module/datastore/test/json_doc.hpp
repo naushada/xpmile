@@ -27,7 +27,7 @@ inline Value value_of(const nlohmann::json &j) {
 }
 
 inline Document from_json(const nlohmann::json &j) {
-  return std::get<Document>(value_of(j).v);
+  return std::get<Document>(value_of(j));
 }
 
 inline std::vector<Document> rows(const nlohmann::json &array) {
@@ -43,12 +43,12 @@ inline nlohmann::json to_json(const Document &d) {
   return out;
 }
 inline nlohmann::json json_of(const Value &v) {
-  if (const auto *b = std::get_if<bool>(&v.v)) return *b;
-  if (const auto *i = std::get_if<std::int64_t>(&v.v)) return *i;
-  if (const auto *f = std::get_if<double>(&v.v)) return *f;
-  if (const auto *s = std::get_if<std::string>(&v.v)) return *s;
-  if (const auto *d = std::get_if<Document>(&v.v)) return to_json(*d);
-  if (const auto *a = std::get_if<Array>(&v.v)) {
+  if (const auto *b = std::get_if<bool>(&v)) return *b;
+  if (const auto *i = std::get_if<std::int64_t>(&v)) return *i;
+  if (const auto *f = std::get_if<double>(&v)) return *f;
+  if (const auto *s = std::get_if<std::string>(&v)) return *s;
+  if (const auto *d = std::get_if<Document>(&v)) return to_json(*d);
+  if (const auto *a = std::get_if<Array>(&v)) {
     nlohmann::json out = nlohmann::json::array();
     for (const auto &e : *a) out.push_back(json_of(e));
     return out;

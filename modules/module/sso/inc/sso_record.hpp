@@ -11,10 +11,10 @@ inline std::string text(const ds::Document &d, const std::string &path) {
   const auto it = d.find(path.substr(0, dot));
   if (it == d.end()) return {};
   if (dot == std::string::npos) {
-    const auto *s = std::get_if<std::string>(&it->second.v);
+    const auto *s = std::get_if<std::string>(&it->second);
     return s ? *s : std::string{};
   }
-  const auto *inner = std::get_if<ds::Document>(&it->second.v);
+  const auto *inner = std::get_if<ds::Document>(&it->second);
   return inner ? text(*inner, path.substr(dot + 1)) : std::string{};
 }
 
@@ -22,7 +22,7 @@ inline std::string text(const ds::Document &d, const std::string &path) {
 inline std::int64_t number(const ds::Document &d, const std::string &field) {
   const auto it = d.find(field);
   if (it == d.end()) return 0;
-  const auto *n = std::get_if<std::int64_t>(&it->second.v);
+  const auto *n = std::get_if<std::int64_t>(&it->second);
   return n ? *n : 0;
 }
 

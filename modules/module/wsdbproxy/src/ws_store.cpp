@@ -27,24 +27,24 @@ void add_fields(Document &r, const Fields &fields) {
 
 /// Read the reply's value into @p out; a failed reply may carry a partial one.
 void take(const Document &reply, Result<Document> &out) {
-  out.value = std::get<Document>(reply.at("value").v);
+  out.value = std::get<Document>(reply.at("value"));
 }
 void take(const Document &reply, Result<std::vector<Document>> &out) {
-  for (const auto &item : std::get<Array>(reply.at("value").v))
-    out.value.push_back(std::get<Document>(item.v));
+  for (const auto &item : std::get<Array>(reply.at("value")))
+    out.value.push_back(std::get<Document>(item));
 }
 void take(const Document &reply, Result<std::string> &out) {
-  out.value = std::get<std::string>(reply.at("value").v);
+  out.value = std::get<std::string>(reply.at("value"));
 }
 void take(const Document &reply, Result<std::size_t> &out) {
   out.value = static_cast<std::size_t>(
-      std::get<std::int64_t>(reply.at("value").v));
+      std::get<std::int64_t>(reply.at("value")));
 }
 void take(const Document &reply, Result<bool> &out) {
-  out.value = std::get<bool>(reply.at("value").v);
+  out.value = std::get<bool>(reply.at("value"));
 }
 void take(const Document &reply, Result<std::vector<std::uint8_t>> &out) {
-  out.value = std::get<Bytes>(reply.at("value").v).data;
+  out.value = std::get<Bytes>(reply.at("value")).data;
 }
 
 } // namespace
@@ -73,10 +73,10 @@ Document WsStore::call(const Document &req, Result<T> &out) {
   }
   try {
     Document reply = mongo_decode(rsp.data);
-    out.status = static_cast<Status>(std::get<std::int64_t>(reply.at("status").v));
-    out.error = std::get<std::string>(reply.at("error").v);
+    out.status = static_cast<Status>(std::get<std::int64_t>(reply.at("status")));
+    out.error = std::get<std::string>(reply.at("error"));
     // A refused request has no value to read.
-    if (!std::holds_alternative<std::nullptr_t>(reply.at("value").v))
+    if (!std::holds_alternative<std::nullptr_t>(reply.at("value")))
       take(reply, out);
     return reply;
   } catch (const std::exception &) {

@@ -42,7 +42,7 @@ public:
     if (down) return {Status::Unavailable, {}, "down"};
     Document stored = d;
     stored.emplace("_id", Value("id" + std::to_string(inserts))); // as MongoStore does
-    const std::string id = std::get<std::string>(stored.at("_id").v);
+    const std::string id = std::get<std::string>(stored.at("_id"));
     data[key(c)].push_back(std::move(stored));
     return {Status::Ok, id, {}};
   }
@@ -58,8 +58,8 @@ public:
           d.insert_or_assign(s.field, s.value);
         } else if (s.op == Change::Op::Append) {
           auto &slot = d[s.field];
-          if (!std::holds_alternative<Array>(slot.v)) slot = Value(Array{});
-          std::get<Array>(slot.v).push_back(s.value);
+          if (!std::holds_alternative<Array>(slot)) slot = Value(Array{});
+          std::get<Array>(slot).push_back(s.value);
         } else {
           return {Status::Invalid, 0, "unsupported change"};
         }
@@ -112,7 +112,7 @@ private:
     const auto it = d.find(path.substr(0, dot));
     if (it == d.end()) return nullptr;
     if (dot == std::string::npos) return &it->second;
-    const auto *inner = std::get_if<Document>(&it->second.v);
+    const auto *inner = std::get_if<Document>(&it->second);
     return inner ? at_path(*inner, path.substr(dot + 1)) : nullptr;
   }
   static bool matches(const Document &d, const Filter &f) {
@@ -127,9 +127,9 @@ private:
       if (c.op == Filter::Op::Equals) {
         if (!(*v == c.values.at(0))) return false;
       } else if (c.op == Filter::Op::Element) {
-        const auto *items = std::get_if<Array>(&v->v);
+        const auto *items = std::get_if<Array>(v);
         if (!items || std::none_of(items->begin(), items->end(), [&](const Value &item) {
-              const auto *doc = std::get_if<Document>(&item.v);
+              const auto *doc = std::get_if<Document>(&item);
               return doc && all_match(*doc, c.element);
             }))
           return false;

@@ -108,9 +108,9 @@ TEST(IdpLogin, ValidCredentials_CreatesSession_Returns200_WithRedirectTo) {
   EXPECT_EQ(db.inserts, 0);
   ASSERT_EQ(store.at("idp.sessions").size(), 1u);
   const ds::Document &s = store.at("idp.sessions")[0];
-  EXPECT_EQ(std::get<std::string>(s.at("accountCode").v), "alice");
-  EXPECT_EQ(std::get<std::string>(s.at("email").v), "alice@x.com");
-  EXPECT_EQ(std::get<std::string>(s.at("role").v), "Customer");
+  EXPECT_EQ(std::get<std::string>(s.at("accountCode")), "alice");
+  EXPECT_EQ(std::get<std::string>(s.at("email")), "alice@x.com");
+  EXPECT_EQ(std::get<std::string>(s.at("role")), "Customer");
 
   // verifier was called with the right inputs.
   EXPECT_EQ(verifier.last_password, "pw");

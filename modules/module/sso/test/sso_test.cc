@@ -355,7 +355,7 @@ TEST(SessionManagerTest, Create_SetsExpiresAt_FromClock) {
   sm.create_session(p);
 
   EXPECT_EQ(std::get<std::int64_t>(
-                store.at("xpmile.sessions").at(0).at("expiresAt").v),
+                store.at("xpmile.sessions").at(0).at("expiresAt")),
             1000000 + 3600);
 }
 
@@ -1115,8 +1115,8 @@ protected:
   std::string linked_subject() {
     const auto it = accounts().at(0).find("ssoIdentities");
     if (it == accounts()[0].end()) return {};
-    const auto &items = std::get<ds::Array>(it->second.v);
-    return sso::text(std::get<ds::Document>(items.at(0).v), "subject");
+    const auto &items = std::get<ds::Array>(it->second);
+    return sso::text(std::get<ds::Document>(items.at(0)), "subject");
   }
 };
 

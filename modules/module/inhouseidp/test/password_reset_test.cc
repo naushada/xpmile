@@ -265,5 +265,5 @@ TEST(PasswordResetConfirm, SuccessfulReset_RevokesAllSessions) {
   ASSERT_EQ(r.status, 200);
 
   ASSERT_EQ(store.at("idp.sessions").size(), 1u);
-  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id").v), "S2");
+  EXPECT_EQ(std::get<std::string>(store.at("idp.sessions")[0].at("_id")), "S2");
 }
