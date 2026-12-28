@@ -96,6 +96,10 @@ enum class CommandArgumentName : std::uint32_t {
  *                         → send response bytes on the socket
  * @endcode
  */
+namespace ds {
+class IDataStore;
+}
+
 class MicroService : public ACE_Task<ACE_MT_SYNCH> {
 public:
   int svc(void) override;
@@ -232,6 +236,11 @@ public:
    * TDD plan phases B, J, K.
    */
   std::string handle_idp(std::string &in, IMongodbClient &dbInst);
+
+  /// Unit tests have no server; they supply the store directly.
+  void set_data_store(ds::IDataStore &store) { m_testStore = &store; }
+  /// The server's store, or the test's; null when there is neither.
+  ds::IDataStore *data_store();
   ///@}
 
   /** @name HTTP response builders */
@@ -281,6 +290,7 @@ private:
   ACE_thread_t m_threadId;
   bool m_iAmDone;
   WebServer *m_parent;
+  ds::IDataStore *m_testStore = nullptr;
   std::string m_requestOrigin;
   std::vector<std::string> m_corsAllowList;
   sso::AuthContext m_authContext;
@@ -426,6 +436,8 @@ public:
 
   /// Return the shared session manager (created in the constructor).
   sso::SessionManager &sessionManager() { return (*m_sessionManager); }
+  /// The database-neutral view of the same database as the client.
+  ds::IDataStore &dataStore() { return (*m_store); }
 
   /// A consistent snapshot of the live SSO configuration, by value — the
   /// hot-reload thread may swap the live config at any moment.
@@ -473,6 +485,7 @@ private:
   std::vector<std::unique_ptr<MicroService>>::iterator m_currentWorker;
   std::unique_ptr<IMongodbClient> mMongodbc;
   sso::SystemClock                     m_clock;
+  std::unique_ptr<ds::IDataStore>      m_store; // before what refers to it
   std::unique_ptr<sso::SessionManager> m_sessionManager;
   // SSO members. m_ssoMutex guards m_ssoRegistry and m_ssoProviders, which the
   // hot-reload poll thread swaps. Declared after mMongodbc/m_clock, and

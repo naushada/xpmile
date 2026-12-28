@@ -18,11 +18,13 @@
  *
  * A session is an ordinary document in the @c sessions MongoDB collection,
  * keyed by an opaque random id (the cookie value). The store is reached
- * through @c IMongodbClient, so it works identically in direct and
+ * through @c ds::IDataStore, so it works identically in direct and
  * @c --remote-db modes.
  */
 
-class IMongodbClient;  // modules/module/mongodb/inc/mongodbc.hpp
+namespace ds {
+class IDataStore;  // modules/module/datastore/inc/datastore.hpp
+}
 
 namespace sso {
 
@@ -116,13 +118,14 @@ private:
  */
 class SessionManager {
 public:
-  SessionManager(IMongodbClient &db, IClock &clock,
+  SessionManager(ds::IDataStore &db, IClock &clock,
                  long max_age = kDefaultSessionMaxAge);
 
   SessionManager(const SessionManager &) = delete;
   SessionManager &operator=(const SessionManager &) = delete;
 
-  /// Write a new session document and return its opaque id (the cookie value).
+  /// Write a new session document and return its opaque id (the cookie value),
+  /// or "" if it could not be stored.
   std::string create_session(const NewSessionParams &params);
 
   /// Resolve a session id. Returns an invalid AuthContext when the id is
@@ -136,7 +139,7 @@ private:
   // Refresh lastSeenAt at most once per minute per sid (in-process throttle).
   void maybe_refresh_last_seen(const std::string &sid);
 
-  IMongodbClient &m_db;
+  ds::IDataStore &m_db;
   IClock         &m_clock;
   long            m_max_age;
   SessionCache    m_cache;

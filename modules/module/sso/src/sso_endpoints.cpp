@@ -81,9 +81,13 @@ SsoHttpResult sso_complete_callback(IIdentityProvider *provider,
   params.subject           = claims.subject;
   params.idp_refresh_token = claims.idp_refresh_token;
 
+  const std::string sid = sm.create_session(params);
+  if (sid.empty())
+    return redirect_to("/login?error=session_failed");
+
   SsoHttpResult r = redirect_to(
       is_local_path(claims.return_to) ? claims.return_to : "/main");
-  r.set_cookie = build_session_cookie(sm.create_session(params));
+  r.set_cookie = build_session_cookie(sid);
   return r;
 }
 

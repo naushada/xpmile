@@ -313,7 +313,7 @@ Note: the collection is named `shipping`, not `shipment`. The URL path is `/api/
 
 ## datastore module — database-neutral layer
 
-`modules/module/datastore/inc/`: `datastore.hpp` (`ds::IDataStore`) and `query.hpp` (`ds::Value`, `Filter`, `Change`, `Fields`). The MongoDB implementation is `ds::MongoStore` (`modules/module/mongodb/`), over `MongodbClient`'s connection pool. `ds::WsStore` (`wsdbproxy/`) is the remote-mode one: each operation travels to `wsdbagent` as a `DbOp::STORE` message (`datastore/src/wire.cpp`), where a `MongoStore` runs it. An agent built before this answers "unknown op", reported as too old. Design: `docs/design/sqldb/sqldb-design.md`. **Nothing calls it yet**: handlers still use `IMongodbClient` until phase 2.
+`modules/module/datastore/inc/`: `datastore.hpp` (`ds::IDataStore`) and `query.hpp` (`ds::Value`, `Filter`, `Change`, `Fields`). The MongoDB implementation is `ds::MongoStore` (`modules/module/mongodb/`), over `MongodbClient`'s connection pool. `ds::WsStore` (`wsdbproxy/`) is the remote-mode one: each operation travels to `wsdbagent` as a `DbOp::STORE` message (`datastore/src/wire.cpp`), where a `MongoStore` runs it. An agent built before this answers "unknown op", reported as too old. Design: `docs/design/sqldb/sqldb-design.md`. **Only login sessions use it so far** (`sso::SessionManager`, `idp::IdpSessionManager`); other handlers still use `IMongodbClient` until the rest of phase 2. The `xpmile` namespace means the database named in the connection address. In remote mode this needs a `wsdbagent` with `STORE`, or nobody can sign in.
 
 Tests: translation in `offtarget`; behaviour every store must have in `datastore/test/datastore_suite_test.cc` (`offtarget-db`, real database).
 

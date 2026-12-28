@@ -1,6 +1,7 @@
 // Behaviour every IDataStore must have (spec section 8). Runs against a real
 // database; SqlStore will run the same tests.
 #include "mongo_store.hpp"
+#include "sso_session.hpp"
 #include "wire.hpp"
 #include "ws_store.hpp"
 
@@ -215,3 +216,27 @@ INSTANTIATE_TEST_SUITE_P(Stores, DataStore, ::testing::Bool(),
                          });
 
 } // namespace
+
+// Sessions written by the previous version must stay valid after an upgrade.
+TEST(SessionUpgrade, OldRecordsAreStillRead) {
+  ASSERT_NE(nullptr, client());
+  client()->set_database("upgrade_test");
+  ds::MongoStore store(*client());
+  const ds::Collection sessions{"xpmile", "sessions"};
+  store.remove(sessions, ds::Filter::all());
+  client()->create_document(
+      "upgrade_test", "sessions",
+      R"({"_id":"old","accountCode":"acme","role":"Admin","authMethod":"oidc",)"
+      R"("createdAt":1700000000,"lastSeenAt":1700000000,"expiresAt":2000000000})");
+
+  sso::SystemClock clock;
+  sso::SessionManager sm(store, clock);
+  const sso::AuthContext ctx = sm.lookup("old");
+  EXPECT_TRUE(ctx.valid);
+  EXPECT_EQ("acme", ctx.account_code);
+  EXPECT_EQ(sso::AuthMethod::Oidc, ctx.auth_method);
+
+  sm.revoke("old");
+  EXPECT_EQ(ds::Status::NotFound,
+            store.find_one(sessions, ds::Filter{}.equals("_id", "old")).status);
+}

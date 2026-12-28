@@ -1,12 +1,25 @@
 #include "idp_session.hpp"
 
-#include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
 #include "sso_util.hpp"  // sso::random_token
 
 namespace idp {
+namespace {
 
-IdpSessionManager::IdpSessionManager(IMongodbClient &db, sso::IClock &clock,
+ds::Collection sessions() {
+  return {IdpSessionManager::kDb, IdpSessionManager::kColl};
+}
+
+std::string text(const ds::Document &d, const char *key) {
+  const auto it = d.find(key);
+  if (it == d.end()) return {};
+  const auto *s = std::get_if<std::string>(&it->second.v);
+  return s ? *s : std::string{};
+}
+
+} // namespace
+
+IdpSessionManager::IdpSessionManager(ds::IDataStore &db, sso::IClock &clock,
                                      long max_age)
     : m_db(db), m_clock(clock), m_max_age(max_age) {}
 
@@ -15,7 +28,7 @@ std::string IdpSessionManager::create(const NewIdpSessionParams &params) {
   if (sid.empty()) return {};
 
   const std::int64_t now = m_clock.now_unix();
-  nlohmann::json doc = {
+  const ds::Document doc{
       {"_id",         sid},
       {"accountCode", params.accountCode},
       {"email",       params.email},
@@ -25,7 +38,7 @@ std::string IdpSessionManager::create(const NewIdpSessionParams &params) {
       {"lastSeenAt",  now},
       {"expiresAt",   now + m_max_age},
   };
-  m_db.create_document(kDb, kColl, doc.dump());
+  if (!m_db.insert_one(sessions(), doc).ok()) return {};
   return sid;
 }
 
@@ -33,41 +46,34 @@ IdpAuthContext IdpSessionManager::lookup(const std::string &sid) {
   IdpAuthContext ctx;
   if (sid.empty()) return ctx;
 
-  const nlohmann::json query = {{"_id", sid}};
-  const std::string raw = m_db.get_document(kColl, query.dump(),
-                                              /*projection=*/"{}");
-  if (raw.empty()) return ctx;
+  const auto found =
+      m_db.find_one(sessions(), ds::Filter{}.equals("_id", sid));
+  if (!found.ok()) return ctx;
 
-  nlohmann::json doc;
-  try {
-    doc = nlohmann::json::parse(raw);
-  } catch (const std::exception &) {
+  const auto it = found.value.find("expiresAt");
+  const auto *expires_at = it == found.value.end()
+                               ? nullptr
+                               : std::get_if<std::int64_t>(&it->second.v);
+  if (expires_at && *expires_at > 0 && m_clock.now_unix() >= *expires_at)
     return ctx;
-  }
-
-  const std::int64_t now = m_clock.now_unix();
-  const std::int64_t expires_at = doc.value("expiresAt", std::int64_t{0});
-  if (expires_at > 0 && now >= expires_at) return ctx;
 
   ctx.valid       = true;
   ctx.sid         = sid;
-  ctx.accountCode = doc.value("accountCode", std::string{});
-  ctx.email       = doc.value("email",       std::string{});
-  ctx.name        = doc.value("name",        std::string{});
-  ctx.role        = doc.value("role",        std::string{});
+  ctx.accountCode = text(found.value, "accountCode");
+  ctx.email = text(found.value, "email");
+  ctx.name = text(found.value, "name");
+  ctx.role = text(found.value, "role");
   return ctx;
 }
 
 void IdpSessionManager::revoke(const std::string &sid) {
   if (sid.empty()) return;
-  const nlohmann::json filter = {{"_id", sid}};
-  m_db.delete_document(kColl, filter.dump());
+  m_db.remove(sessions(), ds::Filter{}.equals("_id", sid));
 }
 
 void IdpSessionManager::revoke_all_for_account(const std::string &accountCode) {
   if (accountCode.empty()) return;
-  const nlohmann::json filter = {{"accountCode", accountCode}};
-  m_db.delete_document(kColl, filter.dump());
+  m_db.remove(sessions(), ds::Filter{}.equals("accountCode", accountCode));
 }
 
 } // namespace idp

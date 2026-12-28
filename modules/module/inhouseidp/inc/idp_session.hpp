@@ -6,7 +6,9 @@
 
 #include "sso_session.hpp"  // sso::IClock — reused from v1.0 SSO
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_session.hpp
@@ -45,14 +47,15 @@ public:
   static constexpr const char *kColl          = "sessions";
   static constexpr long        kDefaultMaxAge = 43200;  // 12 hours
 
-  IdpSessionManager(IMongodbClient &db, sso::IClock &clock,
+  IdpSessionManager(ds::IDataStore &db, sso::IClock &clock,
                     long max_age = kDefaultMaxAge);
 
   IdpSessionManager(const IdpSessionManager &) = delete;
   IdpSessionManager &operator=(const IdpSessionManager &) = delete;
 
   /// Create a session row in idp.sessions and return its opaque sid
-  /// (32 bytes of CSPRNG, base64url-encoded). Returns "" on RNG failure.
+  /// (32 bytes of CSPRNG, base64url-encoded). Returns "" if no sid could be
+  /// made or stored.
   std::string create(const NewIdpSessionParams &params);
 
   /// Resolve a session id. Returns an invalid context on missing /
@@ -68,7 +71,7 @@ public:
   void revoke_all_for_account(const std::string &accountCode);
 
 private:
-  IMongodbClient &m_db;
+  ds::IDataStore &m_db;
   sso::IClock    &m_clock;
   long            m_max_age;
 };
