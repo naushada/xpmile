@@ -19,6 +19,8 @@
 
 #include "../../datastore/test/memory_store.hpp"
 
+#include "../../datastore/test/json_doc.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -27,56 +29,8 @@ public:
   std::int64_t now_unix() const override { return now; }
 };
 
-/// Mock that records creates and serves canned get_document responses
-/// for both the session lookup (kSessions key) and the (unused here)
-/// pending_auth / codes lookups.
-class MockMongodbClient : public IMongodbClient {
-public:
-  struct CreateCall { std::string db, coll, doc; };
-  std::vector<CreateCall> creates;
 
-  // Canned response for get_document — keyed off the collection so that
-  // session lookup vs pending_auth lookup can be set independently.
-  std::map<std::string, std::string> canned_get_document;
-  // Canned response for get_documents (used by IdpClientRegistry::reload).
-  std::string canned_get_documents;
-  std::string database;
-
-  const std::string &get_database() const override { return database; }
-  std::string create_document(const std::string &db, const std::string &coll,
-                               const std::string &doc) override {
-    creates.push_back({db, coll, doc});
-    return "fake-oid";
-  }
-  std::string get_document(const std::string &coll, const std::string &,
-                            const std::string &) override {
-    auto it = canned_get_document.find(coll);
-    return (it == canned_get_document.end()) ? std::string{} : it->second;
-  }
-  std::string get_documents(const std::string &, const std::string &,
-                             const std::string &) override {
-    return canned_get_documents;
-  }
-
-  // ── stubs ───────────────────────────────────────────────────────────────
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override { return 0; }
-  bool update_collection(const std::string &, const std::string &,
-                         const std::string &) override { return false; }
-  std::int32_t update_bulk_document(const std::string &,
-                                    const std::vector<std::string> &,
-                                    const std::vector<std::string> &) override { return 0; }
-  bool delete_document(const std::string &, const std::string &) override { return false; }
-  std::string get_documents(const std::string &, const std::string &) override { return {}; }
-  std::string next_awbno(const std::string & = "AWB") override { return {}; }
-  std::string store_file(const std::string &, const std::string &,
-                          const std::vector<std::uint8_t> &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file(const std::string &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override { return {}; }
-  bool delete_file(const std::string &) override { return false; }
-};
-
-idp::IdpClientRegistry registry_with_xpmile_spa(MockMongodbClient &db) {
+idp::IdpClientRegistry registry_with_xpmile_spa(ds::test::MemoryStore &db) {
   nlohmann::json arr = nlohmann::json::array();
   arr.push_back({
       {"_id",                    "xpmile-spa"},
@@ -86,7 +40,7 @@ idp::IdpClientRegistry registry_with_xpmile_spa(MockMongodbClient &db) {
       {"scopes",                 {"openid", "email", "profile"}},
       {"grantTypes",             {"authorization_code"}},
   });
-  db.canned_get_documents = arr.dump();
+  db.at("idp.idp_clients") = ds::test::rows(arr);
   idp::IdpClientRegistry reg;
   reg.reload(db);
   return reg;
@@ -110,7 +64,7 @@ std::map<std::string, std::string> valid_query() {
 // ── parameter validation ─────────────────────────────────────────────────────
 
 TEST(IdpAuthorize, RejectsMissingClientId) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -123,7 +77,7 @@ TEST(IdpAuthorize, RejectsMissingClientId) {
 }
 
 TEST(IdpAuthorize, RejectsUnknownClientId) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -136,7 +90,7 @@ TEST(IdpAuthorize, RejectsUnknownClientId) {
 }
 
 TEST(IdpAuthorize, RejectsUnregisteredRedirectUri) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -148,7 +102,7 @@ TEST(IdpAuthorize, RejectsUnregisteredRedirectUri) {
 }
 
 TEST(IdpAuthorize, RejectsResponseTypeOtherThanCode) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -161,7 +115,7 @@ TEST(IdpAuthorize, RejectsResponseTypeOtherThanCode) {
 }
 
 TEST(IdpAuthorize, RejectsMissingPKCEChallenge) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -173,7 +127,7 @@ TEST(IdpAuthorize, RejectsMissingPKCEChallenge) {
 }
 
 TEST(IdpAuthorize, RejectsCodeChallengeMethodOtherThanS256) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -185,7 +139,7 @@ TEST(IdpAuthorize, RejectsCodeChallengeMethodOtherThanS256) {
 }
 
 TEST(IdpAuthorize, RejectsMissingOpenidScope) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -198,7 +152,7 @@ TEST(IdpAuthorize, RejectsMissingOpenidScope) {
 }
 
 TEST(IdpAuthorize, RequiresState_CsrfDefense) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   ds::test::MemoryStore store;
@@ -212,7 +166,7 @@ TEST(IdpAuthorize, RequiresState_CsrfDefense) {
 // ── no session → redirect to /login + persist pending_auth ──────────────────
 
 TEST(IdpAuthorize, NoSession_PersistsPendingAuth_AndRedirectsToLogin) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   clock.now = 1000;
@@ -226,10 +180,8 @@ TEST(IdpAuthorize, NoSession_PersistsPendingAuth_AndRedirectsToLogin) {
   EXPECT_NE(r.set_cookie.find("xpmile_idp_pending="), std::string::npos);
 
   // Verify the pending_auth doc was persisted.
-  ASSERT_EQ(db.creates.size(), 1u);
-  EXPECT_EQ(db.creates[0].db,   "idp");
-  EXPECT_EQ(db.creates[0].coll, "idp_pending_auth");
-  auto doc = nlohmann::json::parse(db.creates[0].doc);
+  ASSERT_EQ(db.at("idp.idp_pending_auth").size(), 1u);
+  auto doc = ds::test::to_json(db.at("idp.idp_pending_auth")[0]);
   EXPECT_EQ(doc["client_id"],    "xpmile-spa");
   EXPECT_EQ(doc["redirect_uri"], "https://marvel.app/cb");
   EXPECT_EQ(doc["state"],        "RP-STATE-1");
@@ -240,7 +192,7 @@ TEST(IdpAuthorize, NoSession_PersistsPendingAuth_AndRedirectsToLogin) {
 // ── valid session → mint code + redirect to RP ──────────────────────────────
 
 TEST(IdpAuthorize, ValidSession_MintsCode_AndRedirectsToRp) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   clock.now = 1000;
@@ -269,10 +221,8 @@ TEST(IdpAuthorize, ValidSession_MintsCode_AndRedirectsToRp) {
   EXPECT_NE(r.location.find("&state=RP-STATE-1"), std::string::npos);
 
   // Verify the code doc was persisted.
-  ASSERT_EQ(db.creates.size(), 1u);
-  EXPECT_EQ(db.creates[0].db,   "idp");
-  EXPECT_EQ(db.creates[0].coll, "idp_codes");
-  auto doc = nlohmann::json::parse(db.creates[0].doc);
+  ASSERT_EQ(db.at("idp.idp_codes").size(), 1u);
+  auto doc = ds::test::to_json(db.at("idp.idp_codes")[0]);
   EXPECT_EQ(doc["client_id"],            "xpmile-spa");
   EXPECT_EQ(doc["user_sub"],             "alice");
   EXPECT_EQ(doc["user_email"],           "alice@x.com");
@@ -284,7 +234,7 @@ TEST(IdpAuthorize, ValidSession_MintsCode_AndRedirectsToRp) {
 }
 
 TEST(IdpAuthorize, ExpiredSession_TreatedAsNoSession) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   auto reg = registry_with_xpmile_spa(db);
   TestClock clock;
   clock.now = 1000000;  // very far in the future
@@ -301,6 +251,5 @@ TEST(IdpAuthorize, ExpiredSession_TreatedAsNoSession) {
   // Expired → falls through to the "no session" path.
   EXPECT_EQ(r.status, 302);
   EXPECT_EQ(r.location, "/idp/login");
-  ASSERT_EQ(db.creates.size(), 1u);
-  EXPECT_EQ(db.creates[0].coll, "idp_pending_auth");
+  EXPECT_EQ(db.at("idp.idp_pending_auth").size(), 1u);
 }

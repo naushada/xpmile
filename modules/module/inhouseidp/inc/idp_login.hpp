@@ -6,7 +6,9 @@
 #include "sso_endpoints.hpp"  // sso::SsoHttpResult
 #include "sso_session.hpp"     // sso::IClock
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_login.hpp
@@ -31,7 +33,7 @@ sso::SsoHttpResult login(
     const std::string &user,
     const std::string &password,
     const std::string &cookie_header,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IdpSessionManager &sessions,
     IPasswordVerifier &verifier,
     sso::IClock &clock);

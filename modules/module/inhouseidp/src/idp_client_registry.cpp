@@ -1,58 +1,41 @@
 #include "idp_client_registry.hpp"
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 
 namespace idp {
 
 namespace {
 
-std::vector<std::string> to_string_array(const nlohmann::json &arr) {
+std::vector<std::string> string_list(const ds::Document &d, const char *key) {
   std::vector<std::string> out;
-  if (!arr.is_array()) return out;
-  out.reserve(arr.size());
-  for (const auto &e : arr) {
-    if (e.is_string()) out.push_back(e.get<std::string>());
-  }
+  const auto it = d.find(key);
+  if (it == d.end()) return out;
+  if (const auto *items = std::get_if<ds::Array>(&it->second.v))
+    for (const auto &item : *items)
+      if (const auto *s = std::get_if<std::string>(&item.v)) out.push_back(*s);
   return out;
 }
 
 } // namespace
 
-std::int32_t IdpClientRegistry::reload(IMongodbClient &db) {
+std::int32_t IdpClientRegistry::reload(ds::IDataStore &db) {
+  const auto rows = db.find_many({"idp", kColl}, ds::Filter::all());
+  if (!rows.ok()) return -1;
+
   m_clients.clear();
-
-  const std::string raw =
-      db.get_documents(kColl, /*query=*/std::string{},
-                          /*projection=*/std::string{});
-  if (raw.empty()) return 0;
-
-  nlohmann::json arr;
-  try {
-    arr = nlohmann::json::parse(raw);
-  } catch (const std::exception &) {
-    return 0;
-  }
-  if (!arr.is_array()) return 0;
-
-  for (const auto &row : arr) {
-    if (!row.is_object()) continue;
+  for (const auto &row : rows.value) {
     IdpClient c;
     // Allow either {"_id":"..."} (Mongo doc id) or {"clientId":"..."}.
-    c.clientId         = row.value("_id",      std::string{});
-    if (c.clientId.empty()) {
-      c.clientId       = row.value("clientId", std::string{});
-    }
-    c.clientName       = row.value("clientName",       std::string{});
-    c.clientSecretHash = row.value("clientSecretHash", std::string{});
-    c.redirectUris             = to_string_array(row.value("redirectUris",
-                                                              nlohmann::json::array()));
-    c.postLogoutRedirectUris   = to_string_array(row.value("postLogoutRedirectUris",
-                                                              nlohmann::json::array()));
-    c.scopes                   = to_string_array(row.value("scopes",
-                                                              nlohmann::json::array()));
-    c.grantTypes               = to_string_array(row.value("grantTypes",
-                                                              nlohmann::json::array()));
+    c.clientId = sso::text(row, "_id");
+    if (c.clientId.empty()) c.clientId = sso::text(row, "clientId");
+    c.clientName             = sso::text(row, "clientName");
+    c.clientSecretHash       = sso::text(row, "clientSecretHash");
+    c.redirectUris           = string_list(row, "redirectUris");
+    c.postLogoutRedirectUris = string_list(row, "postLogoutRedirectUris");
+    c.scopes                 = string_list(row, "scopes");
+    c.grantTypes             = string_list(row, "grantTypes");
     if (!c.clientId.empty()) m_clients.push_back(std::move(c));
   }
   return static_cast<std::int32_t>(m_clients.size());

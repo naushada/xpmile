@@ -35,6 +35,10 @@
 #include "sso_session.hpp" // sso::IClock
 #include "sso_util.hpp"    // base64url_encode
 
+#include "../../datastore/test/memory_store.hpp"
+
+#include "../../datastore/test/json_doc.hpp"
+
 namespace {
 
 class TestClock : public sso::IClock {
@@ -72,53 +76,6 @@ public:
   }
 };
 
-class MockMongodbClient : public IMongodbClient {
-public:
-  struct CreateCall { std::string db, coll, doc; };
-  struct UpdateCall { std::string coll, filter, update; };
-  std::vector<CreateCall> creates;
-  std::vector<UpdateCall> updates;
-
-  std::map<std::string, std::string> canned_get_document;
-  std::string database;
-
-  bool update_returns = true;
-
-  const std::string &get_database() const override { return database; }
-  std::string create_document(const std::string &db, const std::string &coll,
-                               const std::string &doc) override {
-    creates.push_back({db, coll, doc});
-    return "fake-oid";
-  }
-  std::string get_document(const std::string &coll, const std::string &,
-                            const std::string &) override {
-    auto it = canned_get_document.find(coll);
-    return (it == canned_get_document.end()) ? std::string{} : it->second;
-  }
-  bool update_collection(const std::string &coll,
-                          const std::string &filter,
-                          const std::string &update) override {
-    updates.push_back({coll, filter, update});
-    return update_returns;
-  }
-
-  // ── stubs ───────────────────────────────────────────────────────────────
-  std::int32_t create_bulk_document(const std::string &, const std::string &,
-                                    const std::string &) override { return 0; }
-  std::int32_t update_bulk_document(const std::string &,
-                                    const std::vector<std::string> &,
-                                    const std::vector<std::string> &) override { return 0; }
-  bool delete_document(const std::string &, const std::string &) override { return false; }
-  std::string get_documents(const std::string &, const std::string &,
-                             const std::string &) override { return {}; }
-  std::string get_documents(const std::string &, const std::string &) override { return {}; }
-  std::string next_awbno(const std::string & = "AWB") override { return {}; }
-  std::string store_file(const std::string &, const std::string &,
-                          const std::vector<std::uint8_t> &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file(const std::string &) override { return {}; }
-  std::vector<std::uint8_t> fetch_file_by_id(const std::string &) override { return {}; }
-  bool delete_file(const std::string &) override { return false; }
-};
 
 const std::string kCodeId       = "C1";
 const std::string kVerifier     = "test-verifier-123456789012345678901234567";
@@ -126,7 +83,7 @@ const std::string kClientId     = "xpmile-spa";
 const std::string kRedirectUri  = "https://marvel.app/cb";
 const std::string kIssuer       = "https://idp.example/api/v1/idp";
 
-nlohmann::json seed_code(MockMongodbClient &db, std::int64_t expires_at = 99999,
+nlohmann::json seed_code(ds::test::MemoryStore &db, std::int64_t expires_at = 99999,
                           const std::string &challenge = {}) {
   // If caller didn't override, compute the matching challenge from kVerifier.
   std::string ch = challenge.empty() ? sso::code_challenge(kVerifier) : challenge;
@@ -144,7 +101,7 @@ nlohmann::json seed_code(MockMongodbClient &db, std::int64_t expires_at = 99999,
       {"code_challenge_method", "S256"},
       {"expiresAt",             expires_at},
   };
-  db.canned_get_document["idp_codes"] = doc.dump();
+  db.at("idp.idp_codes") = {ds::test::from_json(doc)};
   return doc;
 }
 
@@ -167,7 +124,7 @@ std::string read_file(const char *p) {
 // ── happy path with mock signer ──────────────────────────────────────────────
 
 TEST(IdpToken, ValidCode_AndVerifier_ReturnsTokenPair_AndStandardBody) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockJwtSigner signer;
   TestClock clock; clock.now = 1000;
   seed_code(db);
@@ -190,17 +147,14 @@ TEST(IdpToken, ValidCode_AndVerifier_ReturnsTokenPair_AndStandardBody) {
   ASSERT_NE(dot2, std::string::npos);
 
   // The atomic claim went through.
-  ASSERT_EQ(db.updates.size(), 1u);
-  EXPECT_EQ(db.updates[0].coll, "idp_codes");
-  EXPECT_NE(db.updates[0].filter.find("\"consumed\""), std::string::npos);
+  EXPECT_EQ(db.at("idp.idp_codes")[0].count("consumed"), 1u);
 
   // The access_token row got persisted.
-  ASSERT_EQ(db.creates.size(), 1u);
-  EXPECT_EQ(db.creates[0].coll, "idp_access_tokens");
+  EXPECT_EQ(db.at("idp.idp_access_tokens").size(), 1u);
 }
 
 TEST(IdpToken, IdTokenPayload_CarriesAllExpectedClaims) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   MockJwtSigner signer;
   signer.fake_kid = "current";  // single-sign path (no re-sign)
   TestClock clock; clock.now = 1000;
@@ -231,7 +185,7 @@ TEST(IdpToken, IdTokenPayload_CarriesAllExpectedClaims) {
 // ── negative paths ──────────────────────────────────────────────────────────
 
 TEST(IdpToken, UnsupportedGrantType_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   seed_code(db);
   auto f = valid_form();
   f["grant_type"] = "refresh_token";
@@ -241,7 +195,7 @@ TEST(IdpToken, UnsupportedGrantType_Returns_400) {
 }
 
 TEST(IdpToken, MissingCode_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   auto f = valid_form();
   f.erase("code");
   auto r = idp::token(f, db, signer, kIssuer, clock);
@@ -249,7 +203,7 @@ TEST(IdpToken, MissingCode_Returns_400) {
 }
 
 TEST(IdpToken, MissingVerifier_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   auto f = valid_form();
   f.erase("code_verifier");
   auto r = idp::token(f, db, signer, kIssuer, clock);
@@ -257,7 +211,7 @@ TEST(IdpToken, MissingVerifier_Returns_400) {
 }
 
 TEST(IdpToken, UnknownCode_Returns_400_InvalidGrant) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   // No seed → get_document returns empty.
   auto r = idp::token(valid_form(), db, signer, kIssuer, clock);
   EXPECT_EQ(r.status, 400);
@@ -265,7 +219,7 @@ TEST(IdpToken, UnknownCode_Returns_400_InvalidGrant) {
 }
 
 TEST(IdpToken, ExpiredCode_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   clock.now = 100000;
   seed_code(db, /*expires_at=*/500);  // long past
   auto r = idp::token(valid_form(), db, signer, kIssuer, clock);
@@ -273,7 +227,7 @@ TEST(IdpToken, ExpiredCode_Returns_400) {
 }
 
 TEST(IdpToken, WrongClientId_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   seed_code(db);
   auto f = valid_form();
   f["client_id"] = "different-rp";
@@ -282,7 +236,7 @@ TEST(IdpToken, WrongClientId_Returns_400) {
 }
 
 TEST(IdpToken, MismatchedRedirectUri_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   seed_code(db);
   auto f = valid_form();
   f["redirect_uri"] = "https://evil.com/cb";
@@ -291,7 +245,7 @@ TEST(IdpToken, MismatchedRedirectUri_Returns_400) {
 }
 
 TEST(IdpToken, WrongPKCEVerifier_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   seed_code(db);
   auto f = valid_form();
   f["code_verifier"] = "totally-different-verifier-xxxxxxxxxxxxxxxxxxxx";
@@ -301,16 +255,16 @@ TEST(IdpToken, WrongPKCEVerifier_Returns_400) {
 }
 
 TEST(IdpToken, ReplayedCode_Returns_400) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   seed_code(db);
-  db.update_returns = false;  // simulate "someone already consumed"
+  db.at("idp.idp_codes")[0].emplace("consumed", ds::Value(true));  // someone else got it
   auto r = idp::token(valid_form(), db, signer, kIssuer, clock);
   EXPECT_EQ(r.status, 400);
   EXPECT_NE(r.body.find("already used"), std::string::npos);
 }
 
 TEST(IdpToken, SignerError_Returns_500) {
-  MockMongodbClient db; MockJwtSigner signer; TestClock clock;
+  ds::test::MemoryStore db; MockJwtSigner signer; TestClock clock;
   signer.return_error = true;
   signer.error_msg    = "wsdbagent timeout";
   seed_code(db);
@@ -390,7 +344,7 @@ std::string fixture_jwks(const std::string &kid) {
 } // namespace
 
 TEST(IdpToken, EndToEnd_RealRsaSign_VerifyWithJwks) {
-  MockMongodbClient db;
+  ds::test::MemoryStore db;
   FixtureRsaSigner signer;
   TestClock clock; clock.now = 1000;
   seed_code(db);

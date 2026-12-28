@@ -446,12 +446,14 @@ std::vector<std::uint8_t> WsDbAgent::dispatch(const dbproto::DbRequest &req)
       rsp.ok   = true;
       break;
 
-    case DbOp::SIGN_JWT:
+    case DbOp::SIGN_JWT: {
       // In-house IdP signing op (design §2). Reads
       // idp.idp_signing_keys, signs with RS256, returns the signature
       // bytes in rsp.data and the resolved kid in rsp.sval.
-      agent::sign_jwt_on_prem(*m_db, req, rsp);
+      ds::MongoStore store(*m_db);
+      agent::sign_jwt_on_prem(store, req, rsp);
       break;
+    }
 
     case DbOp::STORE: {
       ds::MongoStore store(*m_db);

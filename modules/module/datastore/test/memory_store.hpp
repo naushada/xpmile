@@ -21,13 +21,17 @@ public:
   std::map<std::string, std::vector<Document>> data;
   int finds = 0, inserts = 0, updates = 0, removes = 0;
   bool down = false; ///< every call fails with Unavailable
+  Fields last_fields; ///< what the last find asked for
+  std::string last_collection; ///< "namespace.collection" of the last find
 
   static std::string key(const Collection &c) { return c.ns + "." + c.name; }
   std::vector<Document> &at(const std::string &k) { return data[k]; }
 
   Result<Document> find_one(const Collection &c, const Filter &f,
-                            const Fields & = {}) override {
+                            const Fields &fields = {}) override {
     ++finds;
+    last_fields = fields;
+    last_collection = key(c);
     if (down) return {Status::Unavailable, {}, "down"};
     for (const auto &d : data[key(c)])
       if (matches(d, f)) return {Status::Ok, d, {}};
@@ -76,7 +80,15 @@ public:
     return {Status::Ok, n, {}};
   }
 
-  Result<std::vector<Document>> find_many(const Collection &, const Filter &, const Fields & = {}) override { return {Status::Invalid, {}, "unused"}; }
+  Result<std::vector<Document>> find_many(const Collection &c, const Filter &f,
+                                          const Fields &fields = {}) override {
+    last_fields = fields;
+    if (down) return {Status::Unavailable, {}, "down"};
+    std::vector<Document> out;
+    for (const auto &d : data[key(c)])
+      if (matches(d, f)) out.push_back(d);
+    return {Status::Ok, out, {}};
+  }
   Result<std::size_t> insert_many(const Collection &, const std::vector<Document> &) override { return {Status::Invalid, 0, "unused"}; }
   Result<bool> claim_once(const Collection &c, const std::string &id,
                           const std::string &field = "consumed") override {

@@ -7,7 +7,8 @@
 #include "idp_password.hpp"
 #include "idp_session.hpp"
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 
 namespace idp {
 
@@ -45,7 +46,7 @@ sso::SsoHttpResult login(
     const std::string &user,
     const std::string &password,
     const std::string &cookie_header,
-    IMongodbClient &db,
+    ds::IDataStore &db,
     IdpSessionManager &sessions,
     IPasswordVerifier &verifier,
     sso::IClock &clock) {
@@ -64,31 +65,26 @@ sso::SsoHttpResult login(
   }
 
   // Look up the pending_auth doc.
-  const nlohmann::json pending_query = {{"_id", req_token}};
-  const std::string pending_raw =
-      db.get_document("idp_pending_auth", pending_query.dump(), "{}");
-  if (pending_raw.empty()) {
+  const auto pending_found = db.find_one(
+      {"idp", "idp_pending_auth"}, ds::Filter{}.equals("_id", req_token));
+  if (pending_found.status == ds::Status::NotFound) {
     return error_response(400, "invalid_request",
                             "pending-auth not found");
   }
-
-  nlohmann::json pending;
-  try {
-    pending = nlohmann::json::parse(pending_raw);
-  } catch (const std::exception &) {
-    return error_response(400, "invalid_request",
-                            "malformed pending-auth");
+  if (!pending_found.ok()) {
+    return error_response(500, "server_error", "database unavailable");
   }
+  const ds::Document &pending = pending_found.value;
 
   const std::int64_t now = clock.now_unix();
-  if (pending.value("expiresAt", std::int64_t{0}) <= now) {
+  if (sso::number(pending, "expiresAt") <= now) {
     return error_response(400, "invalid_request", "pending-auth expired");
   }
 
   // Look up the account in idp.account.
-  const nlohmann::json acct_query = {{"accountCode", user}};
-  const std::string acct_raw =
-      db.get_document("account", acct_query.dump(), "{}");
+  const auto acct_found = db.find_one(
+      {"idp", "account"}, ds::Filter{}.equals("accountCode", user),
+      {{"passwordHash", "email", "name", "role"}, {}});
 
   // Same error response whether the account is missing or the password
   // is wrong — no account enumeration via /login. (The IdP /authorize
@@ -98,27 +94,24 @@ sso::SsoHttpResult login(
     return error_response(401, "invalid_credentials", "wrong credentials");
   };
 
-  if (acct_raw.empty()) {
+  if (acct_found.status == ds::Status::NotFound) {
     return wrong_credentials();
   }
-  nlohmann::json acct;
-  try {
-    acct = nlohmann::json::parse(acct_raw);
-  } catch (const std::exception &) {
-    return error_response(500, "server_error", "malformed account doc");
+  if (!acct_found.ok()) {
+    return error_response(500, "server_error", "database unavailable");
   }
+  const ds::Document &acct = acct_found.value;
 
-  const std::string hash = acct.value("passwordHash", std::string{});
-  if (!verifier.verify(password, hash)) {
+  if (!verifier.verify(password, sso::text(acct, "passwordHash"))) {
     return wrong_credentials();
   }
 
   // Mint the IdP session.
   NewIdpSessionParams params;
   params.accountCode = user;
-  params.email       = acct.value("email", std::string{});
-  params.name        = acct.value("name",  std::string{});
-  params.role        = acct.value("role",  std::string{});
+  params.email       = sso::text(acct, "email");
+  params.name        = sso::text(acct, "name");
+  params.role        = sso::text(acct, "role");
   const std::string sid = sessions.create(params);
   if (sid.empty()) {
     return error_response(500, "server_error", "could not mint session");
@@ -129,15 +122,16 @@ sso::SsoHttpResult login(
   std::ostringstream loc;
   loc << "/api/v1/idp/authorize"
       << "?response_type=code"
-      << "&client_id="     << url_encode(pending.value("client_id",    ""))
-      << "&redirect_uri="  << url_encode(pending.value("redirect_uri", ""))
-      << "&scope="         << url_encode(pending.value("scope",        ""))
-      << "&state="         << url_encode(pending.value("state",        ""))
-      << "&nonce="         << url_encode(pending.value("nonce",        ""))
-      << "&code_challenge="<< url_encode(pending.value("code_challenge", ""))
+      << "&client_id="     << url_encode(sso::text(pending, "client_id"))
+      << "&redirect_uri="  << url_encode(sso::text(pending, "redirect_uri"))
+      << "&scope="         << url_encode(sso::text(pending, "scope"))
+      << "&state="         << url_encode(sso::text(pending, "state"))
+      << "&nonce="         << url_encode(sso::text(pending, "nonce"))
+      << "&code_challenge="<< url_encode(sso::text(pending, "code_challenge"))
       << "&code_challenge_method="
-                           << url_encode(pending.value("code_challenge_method",
-                                                      std::string{"S256"}));
+                           << url_encode(pending.count("code_challenge_method")
+                                        ? sso::text(pending, "code_challenge_method")
+                                        : std::string{"S256"});
 
   // Return 200 + JSON, not 302. The SPA (ui-idp, Phase F) drives
   // the post-login navigation itself: on this 200 it does

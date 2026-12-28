@@ -3,7 +3,9 @@
 
 #include "dbproto.hpp"
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file sign_jwt_on_prem.hpp
@@ -22,7 +24,7 @@ class IMongodbClient;
  */
 namespace agent {
 
-void sign_jwt_on_prem(IMongodbClient &db,
+void sign_jwt_on_prem(ds::IDataStore &db,
                       const dbproto::DbRequest &req,
                       dbproto::DbResponse &rsp);
 

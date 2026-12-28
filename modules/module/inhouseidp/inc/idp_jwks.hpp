@@ -7,7 +7,9 @@
 
 #include "sso_endpoints.hpp"  // SsoHttpResult — shared response shape
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_jwks.hpp
@@ -44,7 +46,7 @@ std::string jwks_from_keys(const std::vector<SigningKeyView> &keys,
 /// keys, hands them to `jwks_from_keys`, and wraps the body in an
 /// `SsoHttpResult` with `Content-Type: application/json` and a
 /// short Cache-Control.
-sso::SsoHttpResult handle_idp_jwks_GET(IMongodbClient &db, std::int64_t now);
+sso::SsoHttpResult handle_idp_jwks_GET(ds::IDataStore &db, std::int64_t now);
 
 } // namespace idp
 

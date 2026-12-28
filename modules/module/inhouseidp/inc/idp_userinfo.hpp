@@ -6,7 +6,9 @@
 #include "sso_endpoints.hpp"  // sso::SsoHttpResult
 #include "sso_session.hpp"     // sso::IClock
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_userinfo.hpp
@@ -24,7 +26,7 @@ class IMongodbClient;
 namespace idp {
 
 sso::SsoHttpResult userinfo(const std::string &authorization_header,
-                              IMongodbClient &db,
+                              ds::IDataStore &db,
                               sso::IClock &clock);
 
 } // namespace idp

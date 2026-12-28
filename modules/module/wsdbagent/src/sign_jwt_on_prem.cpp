@@ -10,7 +10,8 @@
 #include <openssl/pem.h>
 
 #include "json.hpp"
-#include "mongodbc.hpp"
+#include "datastore.hpp"
+#include "sso_record.hpp"
 
 namespace agent {
 
@@ -65,7 +66,7 @@ bool rs256_sign(EVP_PKEY *pkey,
 
 } // namespace
 
-void sign_jwt_on_prem(IMongodbClient &db,
+void sign_jwt_on_prem(ds::IDataStore &db,
                       const dbproto::DbRequest &req,
                       dbproto::DbResponse &rsp) {
   // The dispatcher in wsdbagent.cpp has already populated rsp.reqid.
@@ -73,42 +74,24 @@ void sign_jwt_on_prem(IMongodbClient &db,
 
   // sval carries the kid_hint: "current" → active key, else the literal kid.
   // coll is "idp_signing_keys" (set by the cloud caller; we trust it).
-  std::string query;
-  if (req.sval == "current" || req.sval.empty()) {
-    query = R"({"active":true})";
-  } else {
-    // Match by the explicit kid field — NOT _id. Vaadin's
-    // IdpSigningKeyService writes _id as a Mongo ObjectId() (auto-
-    // generated), with the domain kid in its own top-level `kid`
-    // field. The earlier projection here read _id as the kid, which
-    // failed against Vaadin-written keys (same bug PR #33 fixed in
-    // the cloud-side idp_jwks.cpp); this is the sibling fix on the
-    // wsdbagent side.
-    query = std::string(R"({"kid":")") + req.sval + R"("})";
-  }
-  // Exclude _id (an ObjectId — would surface as {"$oid":"..."} in
-  // canonical JSON and break value<string>("_id") with type_error.302).
-  // Project the `kid` field instead — that's where the real kid lives.
-  const std::string projection =
-      R"({"_id":0,"kid":1,"privateKeyPem":1,"alg":1})";
+  const ds::Filter which =
+      (req.sval == "current" || req.sval.empty())
+          ? ds::Filter{}.equals("active", true)
+          // By the kid field, not _id: the admin console generates _id.
+          : ds::Filter{}.equals("kid", req.sval);
 
-  const std::string doc_json = db.get_document(req.coll, query, projection);
-  if (doc_json.empty()) {
+  const auto found = db.find_one({"idp", req.coll}, which,
+                                 {{"kid", "privateKeyPem", "alg"}, {}});
+  if (!found.ok()) {
     rsp.errmsg = std::string("no signing key matches kid='") + req.sval + "'";
     return;
   }
 
-  nlohmann::json doc;
-  try {
-    doc = nlohmann::json::parse(doc_json);
-  } catch (const std::exception &e) {
-    rsp.errmsg = std::string("could not parse signing-key doc: ") + e.what();
-    return;
-  }
-
-  const std::string kid = doc.value("kid", std::string{});
-  const std::string pem = doc.value("privateKeyPem", std::string{});
-  const std::string alg = doc.value("alg", std::string{"RS256"});
+  const std::string kid = sso::text(found.value, "kid");
+  const std::string pem = sso::text(found.value, "privateKeyPem");
+  const std::string alg = found.value.count("alg")
+                              ? sso::text(found.value, "alg")
+                              : std::string{"RS256"};
 
   if (alg != "RS256") {
     rsp.errmsg = std::string("stored signing key alg is ") + alg

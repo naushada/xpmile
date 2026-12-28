@@ -5,7 +5,9 @@
 #include <string>
 #include <vector>
 
-class IMongodbClient;
+namespace ds {
+class IDataStore;
+}
 
 /**
  * @file idp_client_registry.hpp
@@ -38,10 +40,9 @@ class IdpClientRegistry {
 public:
   static constexpr const char *kColl = "idp_clients";
 
-  /// Replace the in-memory cache with the contents of `idp.idp_clients`.
-  /// Returns the number of valid clients loaded. A malformed document is
-  /// logged and skipped (no exception escapes).
-  std::int32_t reload(IMongodbClient &db);
+  /// Replace the list with what is stored. Returns how many clients were
+  /// loaded, or -1 (list unchanged) if the database could not be read.
+  std::int32_t reload(ds::IDataStore &db);
 
   /// Find a registered client by id; nullptr when absent.
   const IdpClient *find(const std::string &client_id) const;
