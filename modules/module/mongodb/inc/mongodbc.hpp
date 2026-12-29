@@ -294,7 +294,7 @@ public:
    * @return Token string, or empty if the key is absent or has a non-string
    * type.
    */
-  std::string get_access_token_for_ajoul(const std::string &json_obj);
+  static std::string get_access_token_for_ajoul(const std::string &json_obj);
 
   /**
    * @brief Extract the tracking number and reference from a JSON shipment
@@ -304,7 +304,7 @@ public:
    * @param reference_no  Output: populated with the shipment reference string.
    * @return Tracking number string, or empty on failure.
    */
-  std::string get_tracking_no_for_ajoul(const std::string &json_obj,
+  static std::string get_tracking_no_for_ajoul(const std::string &json_obj,
                                         std::string &reference_no);
   ///@}
 

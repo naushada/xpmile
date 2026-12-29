@@ -1206,3 +1206,37 @@ TEST(AccountStoreTest, HashMovedToIdpDatabase_StillLogsIn)
     EXPECT_NE(std::string::npos,
               e.handle_account_login_POST(req, store).find("200 OK"));
 }
+
+// ── shipments ────────────────────────────────────────────────────────────────
+
+TEST(ShipmentDeleteTest, ListIsValues_AQuoteCannotWidenIt)
+{
+    MicroService e;
+    e.set_service_caller(true);
+    MockMongodbClient db;
+    ds::test::MemoryStore store;
+    e.set_data_store(store);
+    store.at("xpmile.shipping") = {{{"shipmentNo", "S1"}}, {{"shipmentNo", "S2"}}, {{"note", "n"}}};
+    std::string wide = "DELETE /api/v1/shipment/awblist?awbList=%22%7D%7D HTTP/1.1\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_DELETE(wide, db).find("200 OK"));
+    EXPECT_EQ(store.at("xpmile.shipping").size(), 3u);
+    std::string one = "DELETE /api/v1/shipment/awblist?awbList=S2 HTTP/1.1\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_DELETE(one, db).find("200 OK"));
+    EXPECT_EQ(store.at("xpmile.shipping").size(), 2u);
+}
+
+TEST(ShipmentWriteTest, BadBodyIs400_AndStoresNothing)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    for (const char *body : {"{nope", "[1]", "7"}) {
+        std::string create = make_post("/api/v1/shipment/shipping", body);
+        std::string update = make_put("/api/v1/shipment/shipping?shipmentNo=W1", "", body);
+        EXPECT_NE(std::string::npos,
+                  e.handle_shipment_POST(create, store).find("400 Bad Request")) << body;
+        EXPECT_NE(std::string::npos,
+                  e.handle_shipment_PUT(update, store).find("400 Bad Request")) << body;
+    }
+    EXPECT_EQ(store.inserts, 0);
+    EXPECT_EQ(store.updates, 0);
+}

@@ -19,6 +19,7 @@ container, so it takes several minutes. Not run in CI yet.
 |-------|-------|--------|
 | `accounts` | local, remote | login, permissions by role, create, update, delete, AWB prefix |
 | `inventory` | local, remote | create, read, quantity changes, bad input |
+| `shipments` | local, remote | create, bulk create, search, status updates, delete |
 | `idp` | remote | authorize, login, token, userinfo, password reset, logout |
 
 Local and remote mode are compared with the same expected file. `idp` waits for
