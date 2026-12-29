@@ -22,6 +22,7 @@ FROM ${BUILDER_IMAGE} AS cpp-builder
 RUN apt-get -o Acquire::Check-Date=false update \
  && apt-get install -y --no-install-recommends \
         pkg-config libxml2-dev libxmlsec1-dev libxmlsec1-openssl \
+        liblua5.3-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # Build uniservice

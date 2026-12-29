@@ -5,6 +5,8 @@ find_package(GTest REQUIRED)
 # xmlsec1 — SAML XML-DSig verification + the test-side signing scaffold.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XMLSEC REQUIRED xmlsec1-openssl)
+# Lua schema files (datastore/inc/schema.hpp).
+pkg_check_modules(LUA REQUIRED lua5.3)
 
 include_directories(/usr/local/include/mongocxx/v_noabi)
 include_directories(/usr/local/include/bsoncxx/v_noabi)
@@ -127,7 +129,9 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/datastore/test/mongo_translation_test.cc"
     "../modules/module/datastore/src/wire.cpp"
     "../modules/module/wsdbproxy/src/ws_store.cpp"
-    "../modules/module/datastore/test/wire_test.cc")
+    "../modules/module/datastore/test/wire_test.cc"
+    "../modules/module/datastore/src/schema/schema.cpp"
+    "../modules/module/datastore/test/schema_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that
@@ -173,6 +177,8 @@ target_link_libraries(offtarget xml2)
 target_include_directories(offtarget PRIVATE ${XMLSEC_INCLUDE_DIRS})
 target_compile_options(offtarget PRIVATE ${XMLSEC_CFLAGS_OTHER})
 target_link_libraries(offtarget ${XMLSEC_LIBRARIES})
+target_include_directories(offtarget PRIVATE ${LUA_INCLUDE_DIRS})
+target_link_libraries(offtarget ${LUA_LIBRARIES})
 
 add_test(offtarget_gtests offtarget)
 gtest_discover_tests(offtarget)
