@@ -140,6 +140,9 @@ private:
   std::unique_ptr<WebSocketTransport> m_transport;
   std::unique_ptr<InnerTlsServer>      m_innerTls;
   std::atomic<bool>                    m_innerTlsReady {false};
+  // Held to replace or destroy m_innerTls and m_transport, and by dispatch()
+  // while it sends through them.
+  std::mutex                           m_tlsMu;
 
   std::mutex              m_writeMu;   // guards ws_send()
   std::mutex              m_pendingMu; // guards m_pending

@@ -84,8 +84,11 @@ int WsDbServer::close(u_long)
 {
   m_running.store(false);
   m_innerTlsReady.store(false);
-  m_innerTls.reset();
-  m_transport.reset();
+  {
+    std::lock_guard<std::mutex> lock(m_tlsMu);
+    m_innerTls.reset();
+    m_transport.reset();
+  }
 
   if (m_tls_mode) {
     m_ssl_acceptor.close();  // unblocks accept() in svc()
@@ -285,6 +288,7 @@ bool WsDbServer::setup_inner_tls()
     ACE_ERROR((LM_ERROR,
                ACE_TEXT("%D [WsDbServer:%t] %M %N:%l "
                         "inner TLS accept failed\n")));
+    std::lock_guard<std::mutex> lock(m_tlsMu);
     m_innerTls.reset();
     m_transport.reset();
     return false;
@@ -378,8 +382,11 @@ void WsDbServer::run_session()
     std::lock_guard<std::mutex> lock(m_connectMu);
     m_connected.store(false);
     m_innerTlsReady.store(false);
-    m_innerTls.reset();
-    m_transport.reset();
+    {
+      std::lock_guard<std::mutex> tls(m_tlsMu);
+      m_innerTls.reset();
+      m_transport.reset();
+    }
     if (m_tls_mode)
       m_ssl_agentStream.close();
     else
@@ -435,10 +442,13 @@ WsDbServer::dispatch(const std::vector<std::uint8_t>& bson)
 
   // Send through inner TLS (or raw WebSocket frame if inner TLS not configured).
   bool sent;
-  if (m_innerTls) {
-    sent = m_innerTlsReady.load() && m_innerTls->send(bson);
-  } else {
-    sent = ws_send(wsframe::encode(bson, 0x02, false));
+  {
+    std::lock_guard<std::mutex> lock(m_tlsMu);
+    if (m_innerTls) {
+      sent = m_innerTlsReady.load() && m_innerTls->send(bson);
+    } else {
+      sent = ws_send(wsframe::encode(bson, 0x02, false));
+    }
   }
   if (!sent) {
     std::lock_guard<std::mutex> lock(m_pendingMu);
