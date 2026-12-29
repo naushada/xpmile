@@ -1,0 +1,10 @@
+login 200
+requests are logged: True
+password in the log: False
+accepted password in the log: False
+password in the address in the log: False
+token in the address in the log: False
+API key in the log: False
+session cookie in the log: False
+mail password option in the log: False
+reply body in the log: False

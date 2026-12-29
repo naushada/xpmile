@@ -96,7 +96,9 @@ int main(int argc, char *argv[]) {
       if (c == ch) {
         opt[idx(key)] = args.opt_arg();
         ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [WebServer:%t] %M %N:%l opt -%c = %s\n"),
-                   c, opt[idx(key)].c_str()));
+                   c, key == Arg::DB_URI || key == Arg::EMAIL_FROM_PASSWORD
+                          ? "***"
+                          : opt[idx(key)].c_str()));
         break;
       }
     }
