@@ -2,6 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
+#include <sstream>
+
 using ds::Access;
 using ds::load_schema;
 using ds::Scope;
@@ -235,4 +238,33 @@ TEST(SchemaSandbox, LimitsTimeMemoryAndNesting) {
   rejected("while true do end", "instruction");
   rejected("local s = 'aaaaaaaaaaaaaaaa' while true do s = s .. s end", "memory");
   rejected("local t = { type = 'object' } t.fields = { a = t } " + with("", "a = t"), "deep");
+}
+
+TEST(SchemaLoad, ArraysOfPlainValues) {
+  const auto loaded = load_schema(
+      with("", "a = { type = 'array', of = 'string', table = 't' }"), "t.lua");
+  ASSERT_TRUE(loaded.ok()) << loaded.error;
+  EXPECT_EQ(*loaded.value.fields.at("a").of, Type::String);
+  rejected(with("", "a = { type = 'array', table = 't' }"), "of");
+  rejected(with("", "a = { type = 'array', of = 'object', table = 't' }"), "object");
+  rejected(with("", "a = { type = 'array', of = 'string', fields = {}, table = 't' }"), "of");
+  rejected(with("", "a = { type = 'string', of = 'string' }"), "of");
+}
+
+// Every schema that ships loads, and says what its path says.
+TEST(SchemaFiles, AllLoad) {
+  for (const char *path :
+       {"xpmile/account", "xpmile/shipping", "xpmile/inventory", "xpmile/counters",
+        "xpmile/sessions", "xpmile/sso_transactions", "xpmile/sso_config",
+        "idp/account", "idp/sessions", "idp/idp_clients", "idp/idp_signing_keys",
+        "idp/idp_pending_auth", "idp/idp_codes", "idp/idp_access_tokens",
+        "idp/password_reset_tokens"}) {
+    std::ifstream file(std::string(SCHEMA_DIR) + "/" + path + ".lua");
+    ASSERT_TRUE(file) << path;
+    std::stringstream source;
+    source << file.rdbuf();
+    const auto loaded = load_schema(source.str(), path);
+    ASSERT_TRUE(loaded.ok()) << loaded.error;
+    EXPECT_EQ(loaded.value.ns + "/" + loaded.value.collection, path);
+  }
 }

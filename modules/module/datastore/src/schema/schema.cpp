@@ -261,7 +261,7 @@ Field read_field(const std::string &name, const Value &value, const std::string 
   const std::string what = "field '" + name + "'";
   const Document &spec = table(value, what);
   only(spec, {"type", "required", "unique", "index", "default", "values", "case", "access",
-              "set_by", "fields", "table"}, what);
+              "set_by", "fields", "of", "table"}, what);
 
   Field field;
   const std::string &type = text(required(spec, "type", what), what + " type");
@@ -300,9 +300,12 @@ Field read_field(const std::string &name, const Value &value, const std::string 
     }
   }
 
-  const bool container = field.type == Type::Object || field.type == Type::Array;
-  if (container != (spec.count("fields") != 0))
-    throw Problem(what + ": objects and arrays have 'fields', others do not");
+  // An array holds either records ('fields') or plain values ('of').
+  const bool members = spec.count("fields") != 0;
+  const bool plain   = spec.count("of") != 0;
+  if (field.type == Type::Array ? members == plain
+                                : plain || members != (field.type == Type::Object))
+    throw Problem(what + ": objects have 'fields', arrays 'fields' or 'of', others neither");
   if ((field.type == Type::Array) != (spec.count("table") != 0))
     throw Problem(what + ": arrays have a 'table', others do not");
 
@@ -312,9 +315,19 @@ Field read_field(const std::string &name, const Value &value, const std::string 
   if (field.type == Type::Array) {
     field.table = text(spec.at("table"), what + " table");
     check_name(field.table);
-    field.fields = read_fields(spec.at("fields"), ""); // a table of its own
-    if (const auto unique = spec.find("unique"); unique != spec.end())
-      field.unique_together = read_unique(unique->second, field.fields, what);
+    if (plain) {
+      const std::string &of = text(spec.at("of"), what + " of");
+      const auto element = types.find(of);
+      if (element == types.end() || element->second >= Type::Json)
+        throw Problem(what + ": an array cannot be of '" + of + "'");
+      field.of = element->second;
+      if (spec.count("unique"))
+        throw Problem(what + ": 'unique' needs 'fields'");
+    } else {
+      field.fields = read_fields(spec.at("fields"), ""); // a table of its own
+      if (const auto unique = spec.find("unique"); unique != spec.end())
+        field.unique_together = read_unique(unique->second, field.fields, what);
+    }
   } else if (field.type == Type::Object) {
     field.fields = read_fields(spec.at("fields"), flat);
   }

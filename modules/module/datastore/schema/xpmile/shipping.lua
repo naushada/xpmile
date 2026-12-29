@@ -1,0 +1,78 @@
+-- xpmile.shipping: shipments. Amounts and dates are declared as the text they
+-- are stored as today. Nothing enforces these access rules yet.
+local staff  = { Admin = "rw", Employee = "rw", service = "rw" }
+local shared = { Admin = "rw", Employee = "rw", service = "rw", Customer = "rw" }
+
+return {
+  collection = "shipping",
+  namespace  = "xpmile",
+  version    = 1,
+  access     = staff,
+  owner      = { field = "shipment.senderInformation.accountNo",
+                 equals = "principal.account_code" },
+  operations = {
+    read   = { Admin = "any", service = "any", Employee = "any", Customer = "own" },
+    insert = { Admin = "any", service = "any", Employee = "any", Customer = "own" },
+    update = { Admin = "any", service = "any", Employee = "any" },
+    delete = { Admin = "any", service = "any" },
+  },
+  fields = {
+    shipment = { type = "object", access = shared, fields = {
+      isAutoGenerate = { type = "bool" },
+      awbno          = { type = "string", required = true, unique = true },
+      altRefNo       = { type = "string", index = true },
+      senderInformation = { type = "object", fields = {
+        accountNo = { type = "string", index = true },
+        referenceNo    = { type = "string" },
+        companyName    = { type = "string" },
+        phoneNumber    = { type = "string" },
+        receivingTaxId = { type = "string" },
+        name           = { type = "string" },
+        country        = { type = "string" },
+        city           = { type = "string" },
+        state          = { type = "string" },
+        postalCode     = { type = "string" },
+        contact        = { type = "string" },
+        address        = { type = "string" },
+        email          = { type = "string" },
+      }},
+      receiverInformation = { type = "object", fields = {
+        phone      = { type = "string" },
+        name       = { type = "string" },
+        country    = { type = "string" },
+        city       = { type = "string" },
+        state      = { type = "string" },
+        postalCode = { type = "string" },
+        contact    = { type = "string" },
+        address    = { type = "string" },
+        email      = { type = "string" },
+      }},
+      shipmentInformation = { type = "object", fields = {
+        skuNo            = { type = "string" },
+        service          = { type = "string" },
+        numberOfItems    = { type = "string" },
+        goodsDescription = { type = "string" },
+        goodsValue       = { type = "string" },
+        customsValue     = { type = "string" },
+        codAmount        = { type = "string" },
+        vat              = { type = "string" },
+        currency         = { type = "string" },
+        weight           = { type = "string" },
+        weightUnits      = { type = "string" },
+        cubicWeight      = { type = "string" },
+        createdBy        = { type = "string" },
+        hsCode           = { type = "string" },
+        createdOn = { type = "string", index = true },
+        activity = { type = "array", table = "shipping_activity", fields = {
+          event         = { type = "string", index = true },
+          date          = { type = "string" },
+          time          = { type = "string" },
+          notes         = { type = "string" },
+          driver        = { type = "string" },
+          updatedBy     = { type = "string" },
+          eventLocation = { type = "string" },
+        }},
+      }},
+    }},
+  },
+}

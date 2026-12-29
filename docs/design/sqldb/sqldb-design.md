@@ -358,6 +358,7 @@ are abbreviated; real files list every field.
 | `access` | overrides the inherited access |
 | `set_by = "server"` | never taken from a caller |
 | `fields`, `table` | members of an `object` or `array`; child table name |
+| `of` | instead of `fields`: the type of an array of plain values |
 
 Using `"own"` without declaring `owner` is a load error.
 
