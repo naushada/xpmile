@@ -131,7 +131,9 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/wsdbproxy/src/ws_store.cpp"
     "../modules/module/datastore/test/wire_test.cc"
     "../modules/module/datastore/src/schema/schema.cpp"
-    "../modules/module/datastore/test/schema_test.cc")
+    "../modules/module/datastore/test/schema_test.cc"
+    "../modules/module/datastore/src/validating_store.cpp"
+    "../modules/module/datastore/test/validating_store_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that
