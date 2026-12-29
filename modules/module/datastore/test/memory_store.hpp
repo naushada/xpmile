@@ -3,7 +3,7 @@
 
 /**
  * @file memory_store.hpp
- * @brief In-memory IDataStore for unit tests: equality and element filters on
+ * @brief In-memory IDataStore for unit tests: equality, one-of and element filters on
  *        dotted paths, `set`, `append` and `increment`, claim_once. Nothing else matches,
  *        so a test cannot pass by accident.
  */
@@ -141,7 +141,11 @@ private:
     for (const auto &c : conditions) {
       const Value *v = at_path(d, c.field);
       if (!v) return false;
-      if (c.op == Filter::Op::Equals) {
+      if (c.op == Filter::Op::OneOf) {
+        if (std::none_of(c.values.begin(), c.values.end(),
+                         [&](const Value &one) { return *v == one; }))
+          return false;
+      } else if (c.op == Filter::Op::Equals) {
         if (!(*v == c.values.at(0))) return false;
       } else if (c.op == Filter::Op::Element) {
         const auto *items = std::get_if<Array>(v);

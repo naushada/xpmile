@@ -132,6 +132,8 @@ The suite spans every module with tests (http, webservice, email, mongodb, wsdbp
 
 `offtarget-db` is a second binary with the `ds::IDataStore` behaviour tests; it needs a throwaway MongoDB in `XPMILE_TEST_MONGO_URI` (see `docs/local-development.md`). CI runs both in the same job.
 
+`test/e2e/run.sh` runs a built server against a real database and compares its answers over HTTP with `test/e2e/expected/` (see `test/e2e/README.md`). Not in CI.
+
 ### Angular UI (local development)
 
 ```sh
