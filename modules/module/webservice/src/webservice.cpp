@@ -39,6 +39,16 @@ using json = nlohmann::json;
 
 namespace {
 
+/// The status or request line without a query string, which can hold a
+/// password or a reset token. Nothing else of a message is logged.
+std::string first_line(const std::string &message) {
+  std::string line = message.substr(0, message.find_first_of("\r\n"));
+  const std::size_t query = line.find('?');
+  if (query != std::string::npos)
+    line.erase(query);
+  return line;
+}
+
 struct WorkCtx {
   ACE_HANDLE handle;
   IMongodbClient *db;
@@ -62,10 +72,9 @@ std::string http_build_created(const std::string &corsOrigin) {
   hdr += cors_headers(corsOrigin);
   hdr += "Content-Length: 0\r\n"
          "\r\n";
-  ACE_DEBUG(
-      (LM_DEBUG,
-       ACE_TEXT("%D [Worker:%t] %M %N:%l response length:%zu response:%s\n"),
-       hdr.length(), hdr.c_str()));
+  ACE_DEBUG((LM_DEBUG,
+             ACE_TEXT("%D [Worker:%t] %M %N:%l response length:%zu status:%s\n"),
+             hdr.length(), first_line(hdr).c_str()));
   return hdr;
 }
 
@@ -87,8 +96,8 @@ std::string http_build_ok(std::string body, const std::string &contentType,
   }
   hdr += "\r\n";
   ACE_DEBUG((LM_DEBUG,
-             ACE_TEXT("%D [Worker:%t] %M %N:%l response length:%zu header:%s"),
-             hdr.length() + body.length(), hdr.c_str()));
+             ACE_TEXT("%D [Worker:%t] %M %N:%l response length:%zu status:%s\n"),
+             hdr.length() + body.length(), first_line(hdr).c_str()));
   return body.empty() ? hdr : hdr + std::move(body);
 }
 
@@ -109,8 +118,8 @@ std::string http_build_error(std::string body, const std::string &status,
     hdr += "\r\n";
   }
   ACE_DEBUG((LM_DEBUG,
-             ACE_TEXT("%D [Worker:%t] %M %N:%l response length:%zu header:%s"),
-             hdr.length(), hdr.c_str()));
+             ACE_TEXT("%D [Worker:%t] %M %N:%l response length:%zu status:%s\n"),
+             hdr.length(), first_line(hdr).c_str()));
   return hdr;
 }
 
@@ -827,15 +836,11 @@ std::string MicroService::handle_shipment_POST(std::string &in,
         } else {
           std::string rsp((char *)authRsp.data(), len);
           ACE_DEBUG((LM_DEBUG,
-                     ACE_TEXT("%D [Worker:%t] %M %N:%l Response is - %s\n"),
-                     rsp.c_str()));
+                     ACE_TEXT("%D [Worker:%t] %M %N:%l reply of %zu bytes\n"),
+                     rsp.size()));
           Http http(rsp);
           std::string access_token =
               MongodbClient::get_access_token_for_ajoul(http.body());
-          ACE_DEBUG(
-              (LM_DEBUG,
-               ACE_TEXT("%D [worker:%t] %M %N:%l The access_token is - %s\n"),
-               access_token.c_str()));
 
           /* Now building request for creating shipment */
           std::stringstream shipmentCreate("");
@@ -894,8 +899,8 @@ std::string MicroService::handle_shipment_POST(std::string &in,
             ssize_t len = conn.recv((void *)authRsp.data(), 3048, 0);
             std::string rsp((char *)authRsp.data(), len);
             ACE_DEBUG((LM_DEBUG,
-                       ACE_TEXT("%D [Worker:%t] %M %N:%l Response is - %s\n"),
-                       rsp.c_str()));
+                     ACE_TEXT("%D [Worker:%t] %M %N:%l reply of %zu bytes\n"),
+                     rsp.size()));
             Http http(rsp);
             std::string ref("");
             std::string awbNo =
@@ -1188,8 +1193,6 @@ std::string MicroService::handle_email_POST(std::string &in,
     std::string from;
     std::string passwd;
 
-    ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l email request:%s\n"),
-               json_body.c_str()));
     if (auto v = mc.from_json(json_body, "to");
         auto *p = std::get_if<JsonStrVec>(&v))
       out_vec = std::move(*p);
@@ -1209,18 +1212,9 @@ std::string MicroService::handle_email_POST(std::string &in,
         auto *p = std::get_if<std::string>(&v))
       passwd = *p;
 
-    for (const auto &elm : out_vec) {
-      ACE_DEBUG((LM_DEBUG,
-                 ACE_TEXT("%D [Worker:%t] %M %N:%l email to list:%s\n"),
-                 elm.c_str()));
-    }
-    ACE_DEBUG(
-        (LM_DEBUG,
-         ACE_TEXT(
-             "%D [worker:%t] %M %N:%l email subject:%s from:%s passwd:%s\n"),
-         subj.c_str(), from.c_str(), passwd.c_str()));
-    ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l email body:%s\n"),
-               body.c_str()));
+    ACE_DEBUG((LM_DEBUG,
+               ACE_TEXT("%D [Worker:%t] %M %N:%l email to %zu recipient(s)\n"),
+               out_vec.size()));
 
     SMTP::Account::instance().to_email(out_vec);
     SMTP::Account::instance().email_subject(subj);
@@ -2903,8 +2897,8 @@ ACE_INT32 WebConnection::handle_input(ACE_HANDLE handle) {
 
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("%D [WebConnection:%t] %M %N:%l complete request "
-                        "(%zu bytes):\n%s"),
-               msgLen, request.c_str()));
+                        "(%zu bytes): %s\n"),
+               msgLen, first_line(request).c_str()));
 
     // ── WebSocket upgrade detection ────────────────────────────────────────
     // If this is a WS upgrade to /ws/db and we have a WsDbServer, hand off

@@ -8,6 +8,11 @@ _processes = []
 _server = None
 _restart = None
 _logs = []
+EXTRA_ARGS = []
+
+
+def server_log():
+    return [path for program, path in _logs if program.endswith("uniservice")][-1]
 
 
 @atexit.register
@@ -69,7 +74,7 @@ def start(database="shopdb"):
         global _server
         _stop()
         _processes.clear()
-        _server = _spawn(args, env)
+        _server = _spawn(args + EXTRA_ARGS, env)
         time.sleep(2)
         if mode == "remote":
             # stands in for the cloud router, which ends TLS in front of the server
