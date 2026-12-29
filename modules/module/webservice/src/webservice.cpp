@@ -25,6 +25,7 @@
 #include "wsframe.hpp"
 #include <algorithm>
 #include <bsoncxx/json.hpp>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -211,6 +212,10 @@ const ds::Collection kAccounts{"xpmile", "account"};
 /// A request body as a record; empty when it is not a JSON object. Extended
 /// JSON such as {"$date": ...} keeps its type.
 std::optional<ds::Document> document_from_json(const std::string &text) {
+  // bsoncxx would turn an array into an object with keys "0", "1", ...
+  const auto first = text.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos || text[first] != '{')
+    return std::nullopt;
   try {
     const auto bson = bsoncxx::from_json(text);
     const auto view = bson.view();
@@ -219,6 +224,8 @@ std::optional<ds::Document> document_from_json(const std::string &text) {
     return std::nullopt;
   }
 }
+
+const ds::Collection kInventory{"xpmile", "inventory"};
 
 ds::Filter account_filter(const std::string &code) {
   return ds::Filter{}.equals("loginCredentials.accountCode", code);
@@ -507,7 +514,8 @@ std::string MicroService::handle_POST(std::string &in, IMongodbClient &dbInst) {
                         : database_error();
 
   } else if (!uri.compare(0, 17, "/api/v1/inventory")) {
-    return (handle_inventory_POST(in, dbInst));
+    return data_store() ? handle_inventory_POST(in, *data_store())
+                        : database_error();
 
   } else if (!uri.compare(0, 16, "/api/v1/document")) {
     return (handle_document_POST(in, dbInst));
@@ -1050,7 +1058,7 @@ std::string MicroService::handle_account_login_POST(std::string &in,
 }
 
 std::string MicroService::handle_inventory_POST(std::string &in,
-                                                IMongodbClient &dbInst) {
+                                                ds::IDataStore &store) {
   /* Check for Query string */
   Http http(in);
   /* Action based on uri in get request */
@@ -1061,20 +1069,25 @@ std::string MicroService::handle_inventory_POST(std::string &in,
   if (!uri.compare("/api/v1/inventory")) {
     /* Creating sku for inventory */
     std::string content = http.body();
-    std::string coll("inventory");
 
     if (content.length()) {
       ACE_DEBUG((LM_DEBUG,
                  ACE_TEXT("%D [Worker:%t] %M %N:%l http body length:%d \n"),
                  content.length()));
-      std::string record =
-          dbInst.create_document(dbInst.get_database(), coll, content);
-
-      if (record.length()) {
-        std::string rsp("");
-        rsp = "{\"oid\" : \"" + record + "\"}";
-        return (build_responseOK(rsp));
+      const auto item = document_from_json(content);
+      if (!item) {
+        json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
+        return build_responseERROR(err.dump(), "400 Bad Request");
       }
+      const auto created = store.insert_one(kInventory, *item);
+      if (created.ok())
+        return build_responseOK("{\"oid\" : \"" + created.value + "\"}");
+      if (created.status == ds::Status::Unavailable)
+        return database_error();
+      json err = {{"status", "failure"},
+                  {"cause", "Inventory Creation Failed"},
+                  {"error", 400}};
+      return build_responseERROR(err.dump(), "400 Bad Request");
     }
   }
   return (std::string());
@@ -1211,7 +1224,8 @@ std::string MicroService::handle_GET(std::string &in, IMongodbClient &dbInst) {
   } else if (!uri.compare(0, 16, "/api/v1/shipment")) {
     return (handle_shipment_GET(in, dbInst));
   } else if (!uri.compare(0, 17, "/api/v1/inventory")) {
-    return (handle_inventory_GET(in, dbInst));
+    return data_store() ? handle_inventory_GET(in, *data_store())
+                        : database_error();
   } else if (!uri.compare(0, 16, "/api/v1/document")) {
     return (handle_document_GET(in, dbInst));
   } else if (!uri.compare(0, 15, "/api/v1/account")) {
@@ -1514,29 +1528,33 @@ std::string MicroService::handle_account_GET(std::string &in,
 }
 
 std::string MicroService::handle_inventory_GET(std::string &in,
-                                               IMongodbClient &dbInst) {
+                                               ds::IDataStore &store) {
   Http http(in);
   if (http.uri() != "/api/v1/inventory")
     return {};
 
-  const json projection = {{"_id", false}};
   const auto sku = http.get_element("sku");
   const auto accCode = http.get_element("accountCode");
 
-  // Build filter from whichever params are present; empty doc fetches all
-  json doc = json::object();
+  // Filter on whichever params are present; none fetches all.
+  ds::Filter filter = sku.empty() && accCode.empty() ? ds::Filter::all()
+                                                     : ds::Filter{};
   if (!accCode.empty())
-    doc["accountCode"] = accCode;
+    filter.equals("accountCode", accCode);
   if (!sku.empty())
-    doc["sku"] = sku;
+    filter.equals("sku", sku);
 
-  ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l Inventory query:%s\n"),
-             doc.dump().c_str()));
-  std::string record =
-      dbInst.get_documents("inventory", doc.dump(), projection.dump());
+  const auto items = store.find_many(kInventory, filter, {{}, {"_id"}});
+  if (!items.ok())
+    return database_error();
 
-  if (!record.empty())
-    return build_responseOK(record);
+  if (!items.value.empty()) {
+    std::string list("[");
+    for (const auto &item : items.value)
+      list += ds::mongo_json(item) + ",";
+    list.back() = ']';
+    return build_responseOK(list);
+  }
 
   ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l No Record found\n")));
   json err = {{"status", "failure"},
@@ -1607,7 +1625,8 @@ std::string MicroService::handle_PUT(std::string &in, IMongodbClient &dbInst) {
     return (handle_shipment_PUT(in, dbInst));
 
   } else if (!uri.compare(0, 17, "/api/v1/inventory")) {
-    return (handle_inventory_PUT(in, dbInst));
+    return data_store() ? handle_inventory_PUT(in, *data_store())
+                        : database_error();
 
   } else if (!uri.compare(0, 15, "/api/v1/account")) {
     return data_store() ? handle_account_PUT(in, *data_store())
@@ -1679,7 +1698,7 @@ std::string MicroService::handle_shipment_PUT(std::string &in,
 }
 
 std::string MicroService::handle_inventory_PUT(std::string &in,
-                                               IMongodbClient &dbInst) {
+                                               ds::IDataStore &store) {
   Http http(in);
   if (http.uri() != "/api/v1/inventory")
     return {};
@@ -1689,27 +1708,38 @@ std::string MicroService::handle_inventory_PUT(std::string &in,
   const auto acc = http.get_element("accountCode");
   const auto isUpdate = http.get_element("isUpdate");
 
-  json query = json::object();
-  if (!sku.empty())
-    query["sku"] = sku;
-  if (!acc.empty())
-    query["accountCode"] = acc;
-
   // An empty filter would change every item.
-  if (query.empty()) {
+  if (sku.empty() && acc.empty()) {
     json err = {{"status", "failure"},
                 {"cause", "Missing sku or accountCode"},
                 {"error", 400}};
     return build_responseERROR(err.dump(), "400 Bad Request");
   }
+  ds::Filter filter;
+  if (!sku.empty())
+    filter.equals("sku", sku);
+  if (!acc.empty())
+    filter.equals("accountCode", acc);
 
-  const int delta = isUpdate.empty() ? -std::stoi(qty) : std::stoi(qty);
-  json doc = {{"$inc", {{"qty", delta}}}};
+  std::int32_t count = 0;
+  const char *end = qty.data() + qty.size();
+  const auto parsed = std::from_chars(qty.data(), end, count);
+  if (parsed.ec != std::errc() || parsed.ptr != end) {
+    json err = {{"status", "failure"}, {"cause", "Invalid qty"}, {"error", 400}};
+    return build_responseERROR(err.dump(), "400 Bad Request");
+  }
+  const std::int64_t delta =
+      isUpdate.empty() ? -std::int64_t{count} : std::int64_t{count};
 
-  ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l doc:%s query:%s\n"),
-             doc.dump().c_str(), query.dump().c_str()));
-  if (dbInst.update_collection("inventory", query.dump(), doc.dump()))
+  ACE_DEBUG((LM_DEBUG,
+             ACE_TEXT("%D [Worker:%t] %M %N:%l inventory sku:%s account:%s\n"),
+             sku.c_str(), acc.c_str()));
+  const auto updated =
+      store.update(kInventory, filter, ds::Change{}.increment("qty", delta));
+  if (updated.ok() && updated.value > 0)
     return build_responseOK(json{{"status", "success"}}.dump());
+  if (updated.status == ds::Status::Unavailable)
+    return database_error();
 
   json err = {{"status", "failure"},
               {"cause", "Inventory Update Failed"},

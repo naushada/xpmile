@@ -731,13 +731,81 @@ TEST(AccountAuthzTest, CustomerReadsOnlyOwnRecord)
 TEST(InventoryUpdateTest, RefusesEmptyFilter)
 {
     MicroService e;
-    MockMongodbClient db;
-    db.updateCollectionResult = true;
+    ds::test::MemoryStore store;
     std::string req = "PUT /api/v1/inventory?qty=1 HTTP/1.1\r\nHost: test\r\n"
                       "Content-Length: 0\r\n\r\n";
     EXPECT_NE(std::string::npos,
-              e.handle_inventory_PUT(req, db).find("400 Bad Request"));
-    EXPECT_TRUE(db.lastUpdateColl.empty());
+              e.handle_inventory_PUT(req, store).find("400 Bad Request"));
+    EXPECT_EQ(store.updates, 0);
+}
+
+namespace {
+std::string put_qty(const std::string &query) {
+  return "PUT /api/v1/inventory?" + query + " HTTP/1.1\r\nHost: test\r\n\r\n";
+}
+} // namespace
+
+TEST(InventoryUpdateTest, TakesAndAddsForThatItemOnly)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    store.at("xpmile.inventory") = {
+        {{"sku", "A"}, {"accountCode", "c1"}, {"qty", 10}},
+        {{"sku", "A"}, {"accountCode", "c2"}, {"qty", 7}}};
+    std::string take = put_qty("sku=A&accountCode=c1&qty=3");
+    std::string add = put_qty("sku=A&accountCode=c1&qty=2&isUpdate=true");
+    EXPECT_NE(std::string::npos, e.handle_inventory_PUT(take, store).find("200 OK"));
+    EXPECT_NE(std::string::npos, e.handle_inventory_PUT(add, store).find("200 OK"));
+    EXPECT_TRUE(store.at("xpmile.inventory")[0].at("qty") == ds::Value(9));
+    EXPECT_TRUE(store.at("xpmile.inventory")[1].at("qty") == ds::Value(7));
+}
+
+TEST(InventoryUpdateTest, BadQuantityIs400_AndChangesNothing)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    for (const char *query : {"sku=A", "sku=A&qty=", "sku=A&qty=abc",
+                              "sku=A&qty=1abc", "sku=A&qty=99999999999"}) {
+        std::string req = put_qty(query);
+        EXPECT_NE(std::string::npos,
+                  e.handle_inventory_PUT(req, store).find("400 Bad Request")) << query;
+    }
+    EXPECT_EQ(store.updates, 0);
+}
+
+TEST(InventoryUpdateTest, QuantityStoredAsTextIs400)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    store.at("xpmile.inventory") = {{{"sku", "T"}, {"qty", "4"}}};
+    std::string req = put_qty("sku=T&qty=1");
+    EXPECT_NE(std::string::npos,
+              e.handle_inventory_PUT(req, store).find("400 Bad Request"));
+}
+
+TEST(InventoryCreateTest, AcceptsAnObjectOnly)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    for (const char *body : {"{nope", "[{\"sku\":\"Z\"}]", "7"}) {
+        std::string req = make_post("/api/v1/inventory", body);
+        EXPECT_NE(std::string::npos,
+                  e.handle_inventory_POST(req, store).find("400 Bad Request")) << body;
+    }
+    EXPECT_EQ(store.inserts, 0);
+    std::string good = make_post("/api/v1/inventory", "{\"sku\":\"A\",\"qty\":3}");
+    EXPECT_NE(std::string::npos, e.handle_inventory_POST(good, store).find("200 OK"));
+    EXPECT_TRUE(store.at("xpmile.inventory")[0].at("qty") == ds::Value(3));
+}
+
+TEST(InventoryReadTest, EmptyIs404_DatabaseDownIs500)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    std::string req = "GET /api/v1/inventory HTTP/1.1\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_inventory_GET(req, store).find("404 Not Found"));
+    store.down = true;
+    EXPECT_NE(std::string::npos, e.handle_inventory_GET(req, store).find("HTTP/1.1 500"));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
