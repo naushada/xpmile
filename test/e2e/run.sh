@@ -24,9 +24,12 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "building the test image"
-podman build -q -f docker/Dockerfile.test \
+if ! podman build -f docker/Dockerfile.test \
   --build-arg BUILDER_IMAGE="${BUILDER_IMAGE:-docker.io/naushada/xpmile-cpp-builder:bootstrap}" \
-  -t xpmile-test . >/dev/null
+  -t xpmile-test . >"$seed" 2>&1; then
+  grep -E 'error:|Error|undefined reference' "$seed" | head -20 >&2
+  exit 1
+fi
 
 podman network create "$name" >/dev/null
 podman run -d --name "$name-db" --network "$name" --network-alias db docker.io/library/mongo:7 >/dev/null
@@ -43,7 +46,7 @@ done
 
 failed=0
 # suite:mode. Both modes of a suite must give the same answers.
-for run in ${E2E_RUNS:-accounts:local accounts:remote inventory:local inventory:remote idp:remote}; do
+for run in ${E2E_RUNS:-accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote idp:remote}; do
   suite=${run%:*}
   mode=${run#*:}
   podman exec "$name-app" python3 -B /e2e/seed.py "$backend" "$suite" >"$seed"

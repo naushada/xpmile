@@ -227,6 +227,20 @@ std::optional<ds::Document> document_from_json(const std::string &text) {
 
 const ds::Collection kInventory{"xpmile", "inventory"};
 
+const ds::Collection kShipments{"xpmile", "shipping"};
+
+/// "a,b,c" as {"a", "b", "c"}.
+ds::Array csv_values(const std::string &csv) {
+  ds::Array out;
+  std::size_t start = 0, end;
+  while ((end = csv.find(',', start)) != std::string::npos) {
+    out.emplace_back(csv.substr(start, end - start));
+    start = end + 1;
+  }
+  out.emplace_back(csv.substr(start));
+  return out;
+}
+
 ds::Filter account_filter(const std::string &code) {
   return ds::Filter{}.equals("loginCredentials.accountCode", code);
 }
@@ -242,47 +256,31 @@ std::string MicroService::handle_DELETE(std::string &in,
   std::string document("");
 
   if (!uri.compare("/api/v1/shipment/awblist")) {
-    /** Delete Shipment */
-    std::string coll("shipping");
-    std::string awbNo = http.get_element("awbList");
-    std::string startDate = http.get_element("startDate");
-    std::string endDate = http.get_element("endDate");
+    /** Delete Shipment. The values are compared as values: a filter built by
+     * joining strings could be broken into one that matches everything. */
+    const std::string awbNo = http.get_element("awbList");
+    const std::string startDate = http.get_element("startDate");
+    const std::string endDate = http.get_element("endDate");
+    ds::Filter filter;
     if (awbNo.length()) {
-      // awbList contains value with comma seperated and converting into an
-      // array
-      std::string lst("[");
-      std::string delim = ",";
-      auto start = 0U;
-      auto end = awbNo.find(delim);
-      while (end != std::string::npos) {
-        lst += "\"" + awbNo.substr(start, end - start) + "\"" + delim;
-        start = end + delim.length();
-        end = awbNo.find(delim, start);
-      }
-      lst += "\"" + awbNo.substr(start) + "\"";
-      lst += "]";
-
-      document = "{\"shipmentNo\": {\"$in\" : " + lst + "}}";
-
+      filter.one_of("shipmentNo", csv_values(awbNo));
     } else if (startDate.length() && endDate.length()) {
-      // deleting awb based on start & end date - bulk delete
-      document = "{\"createdOn\": {\"$gte\" : \"" + startDate + "\"," +
-                 "\"$lte\" :\"" + endDate + "\"" + "}}";
+      filter.at_least("createdOn", startDate).at_most("createdOn", endDate);
     } else {
-
       std::string err("400 Bad Request");
       std::string err_message("{\"status\" : \"faiure\", \"cause\" : \"Invalid "
                               "AWB Bill No.\", \"error\" : 400}");
       return (build_responseERROR(err_message, err));
     }
 
-    bool rsp = dbInst.delete_document(coll, document);
-
-    if (rsp) {
-      std::string r("");
-      r = "{\"status\": \"success\"}";
-      return (build_responseOK(r));
-    }
+    ds::IDataStore *store = data_store();
+    if (!store)
+      return database_error();
+    const auto removed = store->remove(kShipments, filter);
+    if (removed.status == ds::Status::Unavailable)
+      return database_error();
+    if (removed.ok())
+      return build_responseOK("{\"status\": \"success\"}");
   } else if (!uri.compare("/api/v1/account/account")) {
     // Account deletion. Used by the on-prem Vaadin admin tool's "Delete"
     // action. Requires an accountCode query param so we never accidentally
@@ -504,7 +502,8 @@ std::string MicroService::handle_POST(std::string &in, IMongodbClient &dbInst) {
     return (handle_idp(in, dbInst));
 
   } else if (!uri.compare(0, 16, "/api/v1/shipment")) {
-    return (handle_shipment_POST(in, dbInst));
+    return data_store() ? handle_shipment_POST(in, *data_store())
+                        : database_error();
 
   } else if (!uri.compare(0, 14, "/api/v1/config")) {
     return (handle_config_POST(in, dbInst));
@@ -562,8 +561,7 @@ std::string MicroService::handle_config_POST(std::string &in,
 }
 
 std::string MicroService::handle_shipment_POST(std::string &in,
-                                               IMongodbClient &dbInst) {
-  auto &mc = static_cast<MongodbClient &>(dbInst);
+                                               ds::IDataStore &store) {
   /* Check for Query string */
   Http http(in);
   /* Action based on uri in get request */
@@ -572,12 +570,10 @@ std::string MicroService::handle_shipment_POST(std::string &in,
              http.uri().c_str()));
 
   if (!uri.compare("/api/v1/shipment/shipping")) {
-    std::string collectionName("shipping");
     std::string content = http.body();
     ACE_DEBUG((LM_DEBUG,
-               ACE_TEXT("%D [Worker:%t] %M %N:%l http request body length:%d "
-                        "\n Request http_body:%s\n"),
-               content.length(), content.c_str()));
+               ACE_TEXT("%D [Worker:%t] %M %N:%l http request body length:%d\n"),
+               content.length()));
 
     if (content.length()) {
       std::string awbno;
@@ -593,7 +589,10 @@ std::string MicroService::handle_shipment_POST(std::string &in,
                 prefix = awb_prefix(accNo);
               }
             } catch (...) {}
-            awbno = dbInst.next_awbno(prefix);
+            const auto number = store.next_number(prefix);
+            if (!number.ok())
+              return database_error();
+            awbno = number.value;
             shipment["awbno"] = awbno;
             content = doc.dump();
           } else if (shipment.contains("awbno")) {
@@ -603,17 +602,26 @@ std::string MicroService::handle_shipment_POST(std::string &in,
       } catch (...) {
       }
 
-      std::string record = dbInst.create_document(dbInst.get_database(),
-                                                  collectionName, content);
-      if (record.length()) {
-        json rsp_json = {{"oid", record}, {"awbno", awbno}};
+      const auto record = document_from_json(content);
+      if (!record) {
+        json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
+        return build_responseERROR(err.dump(), "400 Bad Request");
+      }
+      const auto created = store.insert_one(kShipments, *record);
+      if (created.ok()) {
+        json rsp_json = {{"oid", created.value}, {"awbno", awbno}};
         return (build_responseOK(rsp_json.dump()));
       }
+      if (created.status == ds::Status::Unavailable)
+        return database_error();
+      json err = {{"status", "failure"},
+                  {"cause", "Shipment Creation Failed"},
+                  {"error", 400}};
+      return build_responseERROR(err.dump(), "400 Bad Request");
     }
 
   } else if (!uri.compare("/api/v1/shipment/bulk/shipping")) {
     std::string content = http.body();
-    std::string coll("shipping");
 
     if (content.length()) {
       ACE_DEBUG((LM_DEBUG,
@@ -638,7 +646,10 @@ std::string MicroService::handle_shipment_POST(std::string &in,
                 prefix = awb_prefix(accNo);
               }
             } catch (...) {}
-            awbno = dbInst.next_awbno(prefix);
+            const auto number = store.next_number(prefix);
+            if (!number.ok())
+              return database_error();
+            awbno = number.value;
             shipment["awbno"] = awbno;
             modified = true;
           } else if (shipment.contains("awbno")) {
@@ -650,8 +661,28 @@ std::string MicroService::handle_shipment_POST(std::string &in,
       } catch (...) {
       }
 
-      std::int32_t cnt =
-          dbInst.create_bulk_document(dbInst.get_database(), coll, content);
+      std::vector<ds::Document> records;
+      const json list = json::parse(content, nullptr, false);
+      if (list.is_array()) {
+        for (const auto &element : list) {
+          if (!element.is_object())
+            continue;
+          const auto record = document_from_json(element.dump());
+          if (!record) {
+            records.clear();
+            break;
+          }
+          records.push_back(*record);
+        }
+      }
+      std::size_t cnt = 0;
+      if (!records.empty()) {
+        const auto inserted = store.insert_many(kShipments, records);
+        if (inserted.status == ds::Status::Unavailable)
+          return database_error();
+        if (inserted.ok())
+          cnt = inserted.value;
+      }
 
       if (cnt) {
         json rec = {{"createdShipments", cnt}, {"awbNumbers", awb_numbers}};
@@ -800,7 +831,7 @@ std::string MicroService::handle_shipment_POST(std::string &in,
                      rsp.c_str()));
           Http http(rsp);
           std::string access_token =
-              mc.get_access_token_for_ajoul(http.body());
+              MongodbClient::get_access_token_for_ajoul(http.body());
           ACE_DEBUG(
               (LM_DEBUG,
                ACE_TEXT("%D [worker:%t] %M %N:%l The access_token is - %s\n"),
@@ -868,7 +899,7 @@ std::string MicroService::handle_shipment_POST(std::string &in,
             Http http(rsp);
             std::string ref("");
             std::string awbNo =
-                mc.get_tracking_no_for_ajoul(http.body(), ref);
+                MongodbClient::get_tracking_no_for_ajoul(http.body(), ref);
             ACE_DEBUG((LM_DEBUG,
                        ACE_TEXT("%D [Worker:%t] %M %N:%l The Tracking Number "
                                 "is - %s refNumber %s\n"),
@@ -1222,7 +1253,8 @@ std::string MicroService::handle_GET(std::string &in, IMongodbClient &dbInst) {
              uri == "/.well-known/openid-configuration") {
     return (handle_idp(in, dbInst));
   } else if (!uri.compare(0, 16, "/api/v1/shipment")) {
-    return (handle_shipment_GET(in, dbInst));
+    return data_store() ? handle_shipment_GET(in, *data_store())
+                        : database_error();
   } else if (!uri.compare(0, 17, "/api/v1/inventory")) {
     return data_store() ? handle_inventory_GET(in, *data_store())
                         : database_error();
@@ -1381,34 +1413,24 @@ std::string MicroService::handle_GET(std::string &in, IMongodbClient &dbInst) {
 }
 
 std::string MicroService::handle_shipment_GET(std::string &in,
-                                              IMongodbClient &dbInst) {
+                                              ds::IDataStore &store) {
   Http http(in);
   if (http.uri() != "/api/v1/shipment/shipping")
     return {};
 
-  const std::string collection("shipping");
-  const json projection = {{"_id", false}};
-
-  // Convert "a,b,c" to a JSON array ["a","b","c"]
-  auto csv_to_array = [](const std::string &csv) {
-    json arr = json::array();
-    std::size_t start = 0, end;
-    while ((end = csv.find(',', start)) != std::string::npos) {
-      arr.push_back(csv.substr(start, end - start));
-      start = end + 1;
-    }
-    arr.push_back(csv.substr(start));
-    return arr;
-  };
-
   // Query the collection and return the appropriate HTTP response
-  auto fetch_and_respond = [&](const json &doc, const std::string &cause) {
-    ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l query:%s\n"),
-               doc.dump().c_str()));
-    std::string record =
-        dbInst.get_documents(collection, doc.dump(), projection.dump());
-    if (!record.empty())
-      return build_responseOK(record);
+  auto fetch_and_respond = [&](const ds::Filter &filter,
+                               const std::string &cause) {
+    const auto found = store.find_many(kShipments, filter, {{}, {"_id"}});
+    if (!found.ok())
+      return database_error();
+    if (!found.value.empty()) {
+      std::string list("[");
+      for (const auto &record : found.value)
+        list += ds::mongo_json(record) + ",";
+      list.back() = ']';
+      return build_responseOK(list);
+    }
     json err = {{"status", "failure"}, {"cause", cause}, {"error", 400}};
     return build_responseERROR(err.dump(), "400 Bad Request");
   };
@@ -1421,36 +1443,37 @@ std::string MicroService::handle_shipment_GET(std::string &in,
   const auto toDate = http.get_element("toDate");
   const auto country = http.get_element("country");
 
-  if (!awbNo.empty()) {
-    json doc = {{"shipment.awbno", {{"$in", csv_to_array(awbNo)}}}};
+  // Records whose @p field is one of the listed values, for one account if given.
+  auto by_reference = [&](const char *field, const std::string &csv) {
+    ds::Filter filter;
+    filter.one_of(field, csv_values(csv));
     if (!accountCode.empty())
-      doc["accountCode"] = accountCode;
-    return fetch_and_respond(doc, "Invalid AWB Bill No.");
-  }
+      filter.equals("accountCode", accountCode);
+    return filter;
+  };
 
-  if (!altRefNo.empty()) {
-    json doc = {{"altRefNo", {{"$in", csv_to_array(altRefNo)}}}};
-    if (!accountCode.empty())
-      doc["accountCode"] = accountCode;
-    return fetch_and_respond(doc, "Invalid ALT REF No.");
-  }
+  if (!awbNo.empty())
+    return fetch_and_respond(by_reference("shipment.awbno", awbNo),
+                             "Invalid AWB Bill No.");
 
-  if (!senderRefNo.empty()) {
-    json doc = {{"senderRefNo", {{"$in", csv_to_array(senderRefNo)}}}};
-    if (!accountCode.empty())
-      doc["accountCode"] = accountCode;
-    return fetch_and_respond(doc, "Invalid Sender REF No.");
-  }
+  if (!altRefNo.empty())
+    return fetch_and_respond(by_reference("altRefNo", altRefNo),
+                             "Invalid ALT REF No.");
+
+  if (!senderRefNo.empty())
+    return fetch_and_respond(by_reference("senderRefNo", senderRefNo),
+                             "Invalid Sender REF No.");
 
   if (!fromDate.empty() && !toDate.empty()) {
-    json doc = {{"shipment.shipmentInformation.createdOn",
-                 {{"$gte", fromDate}, {"$lte", toDate}}}};
+    ds::Filter filter;
+    filter.at_least("shipment.shipmentInformation.createdOn", fromDate)
+        .at_most("shipment.shipmentInformation.createdOn", toDate);
     if (!accountCode.empty())
-      doc["shipment.senderInformation.accountNo"] = {
-          {"$in", csv_to_array(accountCode)}};
+      filter.one_of("shipment.senderInformation.accountNo",
+                    csv_values(accountCode));
     if (!country.empty())
-      doc["shipment.receiverInformation.country"] = country;
-    return fetch_and_respond(doc, "Invalid input for detailed report.");
+      filter.equals("shipment.receiverInformation.country", country);
+    return fetch_and_respond(filter, "Invalid input for detailed report.");
   }
 
   return {};
@@ -1622,7 +1645,8 @@ std::string MicroService::handle_PUT(std::string &in, IMongodbClient &dbInst) {
   std::string uri(http.uri());
 
   if (!uri.compare(0, 16, "/api/v1/shipment")) {
-    return (handle_shipment_PUT(in, dbInst));
+    return data_store() ? handle_shipment_PUT(in, *data_store())
+                        : database_error();
 
   } else if (!uri.compare(0, 17, "/api/v1/inventory")) {
     return data_store() ? handle_inventory_PUT(in, *data_store())
@@ -1641,60 +1665,52 @@ std::string MicroService::handle_PUT(std::string &in, IMongodbClient &dbInst) {
 }
 
 std::string MicroService::handle_shipment_PUT(std::string &in,
-                                              IMongodbClient &dbInst) {
+                                              ds::IDataStore &store) {
   Http http(in);
   if (http.uri() != "/api/v1/shipment/shipping")
     return {};
 
-  const std::string coll("shipping");
   const auto content = http.body();
   const auto awbNo = http.get_element("shipmentNo");
   const auto accCode = http.get_element("accountCode");
   const auto isSingleShipment = http.get_element("isSingleShipment");
 
-  const json not_pod = {{"$ne", "Proof of Delivery"}};
-
-  // Execute update and return success or error response
-  auto do_update = [&](const json &query, const json &doc) {
-    ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l doc:%s query:%s\n"),
-               doc.dump().c_str(), query.dump().c_str()));
-    if (dbInst.update_collection(coll, query.dump(), doc.dump()))
-      return build_responseOK(json{{"status", "success"}}.dump());
-    json err = {{"status", "failure"},
-                {"cause", "Shipment Update Failed"},
-                {"error", 400}};
+  const auto body = document_from_json(content);
+  if (!body) {
+    json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
     return build_responseERROR(err.dump(), "400 Bad Request");
-  };
-
-  if (!isSingleShipment.empty()) {
-    // Single-awb: exact match on awbno, $set the body
-    json query = {{"shipment.awbno", awbNo},
-                  {"shipment.shipmentInformation.activity.event", not_pod}};
-    if (!accCode.empty())
-      query["accountCode"] = accCode;
-    return do_update(query, {{"$set", json::parse(content)}});
   }
 
-  // Multi-awb: $in list from csv, $push activity
-  auto csv_to_array = [](const std::string &csv) {
-    json arr = json::array();
-    std::size_t start = 0, end;
-    while ((end = csv.find(',', start)) != std::string::npos) {
-      arr.push_back(csv.substr(start, end - start));
-      start = end + 1;
-    }
-    arr.push_back(csv.substr(start));
-    return arr;
-  };
-
-  json query = {{"shipment.awbno", {{"$in", csv_to_array(awbNo)}}},
-                {"shipment.shipmentInformation.activity.event", not_pod}};
+  // A delivered shipment is never changed again.
+  ds::Filter filter;
+  ds::Change change;
+  if (!isSingleShipment.empty()) {
+    // Single-awb: exact match on awbno, set the fields of the body
+    filter.equals("shipment.awbno", awbNo);
+    for (const auto &[field, value] : *body)
+      change.set(field, value);
+  } else {
+    // Multi-awb: csv list, append the body to each activity history
+    filter.one_of("shipment.awbno", csv_values(awbNo));
+    change.append("shipment.shipmentInformation.activity", *body);
+  }
+  filter.not_equal("shipment.shipmentInformation.activity.event",
+                   "Proof of Delivery");
   if (!accCode.empty())
-    query["accountCode"] = accCode;
-  return do_update(
-      query,
-      {{"$push",
-        {{"shipment.shipmentInformation.activity", json::parse(content)}}}});
+    filter.equals("accountCode", accCode);
+
+  ACE_DEBUG((LM_DEBUG,
+             ACE_TEXT("%D [Worker:%t] %M %N:%l shipment update:%s\n"),
+             awbNo.c_str()));
+  const auto updated = store.update(kShipments, filter, change);
+  if (updated.ok() && updated.value > 0)
+    return build_responseOK(json{{"status", "success"}}.dump());
+  if (updated.status == ds::Status::Unavailable)
+    return database_error();
+  json err = {{"status", "failure"},
+              {"cause", "Shipment Update Failed"},
+              {"error", 400}};
+  return build_responseERROR(err.dump(), "400 Bad Request");
 }
 
 std::string MicroService::handle_inventory_PUT(std::string &in,

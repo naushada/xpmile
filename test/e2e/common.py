@@ -40,10 +40,15 @@ def _certificates():
 
 def fail(reason):
     """Stop the suite: show why, with the end of each program's log."""
+    _dump(reason)
+    raise SystemExit(reason)
+
+
+def _dump(reason):
+    print("@@@", reason, file=sys.stderr)
     for program, path in _logs:
         with open(path, errors="replace") as f:
-            print("---", program, *f.readlines()[-25:], sep="\n", file=sys.stderr)
-    raise SystemExit(reason)
+            print("@@@", program, *f.readlines()[-25:], sep="\n", file=sys.stderr)
 
 
 def start(database="shopdb"):
@@ -126,9 +131,12 @@ def show(label, method, path, body=None, **kw):
     except ValueError:
         text = text[:80]
     print(label, status or "no reply", text)
+    if status == 503 and "wsdbagent not connected" in text:
+        fail("the agent disconnected")
     if status is None:
         time.sleep(0.5)
         if _server.poll() is not None:
             print("   SERVER DIED")
+            _dump("server exited with %s" % _server.returncode)
             _restart()
     return status, headers, text

@@ -41,6 +41,10 @@ def inventory():
     return {"xpmile.inventory": []}
 
 
+def shipments():
+    return {"xpmile.shipping": [], "xpmile.counters": []}
+
+
 def idp():
     def openssl(*args, input=None):
         return subprocess.run(("openssl",) + args, input=input, check=True, capture_output=True).stdout
@@ -71,4 +75,4 @@ def mongodb(records):
 
 
 backend, suite = sys.argv[1], sys.argv[2]
-{"mongodb": mongodb}[backend]({"accounts": accounts, "inventory": inventory, "idp": idp}[suite]())
+{"mongodb": mongodb}[backend]({"accounts": accounts, "inventory": inventory, "shipments": shipments, "idp": idp}[suite]())
