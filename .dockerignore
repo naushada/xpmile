@@ -6,3 +6,7 @@ ui/dist/
 ui/.angular/
 docker/
 !docker/mongo-init.js
+
+# end-to-end tests are mounted into the container at run time; editing one must
+# not rebuild the image
+test/e2e/

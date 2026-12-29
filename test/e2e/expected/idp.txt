@@ -1,0 +1,20 @@
+jwks 200 ['k1']
+unknown client 400
+authorize, signed out 302 /idp/login xpmile_idp_pending
+wrong password 401
+unknown user 401
+login 200 xpmile_idp_session /api/v1/idp/authorize?response_type=code
+authorize, signed in 302 https://app.test/cb code
+wrong verifier {"error":"invalid_grant","error_description":"PKCE verifier does not match challenge"}
+token 200 {'alg': 'RS256', 'kid': 'k1', 'typ': 'JWT'} {'aud': 'app', 'email': 'alice@corp.test', 'iss': 'https://idp.test', 'name': 'Alice', 'nonce': 'no', 'role': 'Admin', 'sub': 'alice'}
+code again {"error":"invalid_grant","error_description":"code already used"}
+userinfo 200 [('email', 'alice@corp.test'), ('name', 'Alice'), ('role', 'Admin'), ('sub', 'alice')]
+userinfo, bad token 401
+reset request 200
+reset request, unknown 200
+reset confirm 200
+reset token again 400
+old session after reset 302 /idp/login
+login, new password 200
+end session 302 https://app.test/bye
+after end session /idp/login
