@@ -46,7 +46,7 @@ done
 
 failed=0
 # suite:mode. Both modes of a suite must give the same answers.
-for run in ${E2E_RUNS:-accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote idp:remote logs:local}; do
+for run in ${E2E_RUNS:-accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote documents:local documents:remote idp:remote logs:local}; do
   suite=${run%:*}
   mode=${run#*:}
   podman exec "$name-app" python3 -B /e2e/seed.py "$backend" "$suite" >"$seed"

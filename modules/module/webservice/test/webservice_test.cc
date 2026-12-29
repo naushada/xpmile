@@ -1240,3 +1240,31 @@ TEST(ShipmentWriteTest, BadBodyIs400_AndStoresNothing)
     EXPECT_EQ(store.inserts, 0);
     EXPECT_EQ(store.updates, 0);
 }
+
+// ── documents ────────────────────────────────────────────────────────────────
+
+TEST(DocumentTest, UploadGoesToTheCorporatesCollection_AndBadInputStoresNothing)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    for (const char *body : {"", "{nope", "[1]", "{\"corporate\":\"a$b\"}"}) {
+        std::string bad = make_post("/api/v1/document", body);
+        EXPECT_NE(std::string::npos,
+                  e.handle_document_POST(bad, store).find("400 Bad Request")) << body;
+    }
+    EXPECT_EQ(store.inserts, 0);
+    std::string good = make_post("/api/v1/document", "{\"corporate\":\"acme\"}");
+    EXPECT_NE(std::string::npos, e.handle_document_POST(good, store).find("200 OK"));
+    EXPECT_EQ(store.at("xpmile.acme_attachment").size(), 1u);
+}
+
+TEST(DocumentTest, ListingWithoutAUsableCorporateIs404)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    for (const char *query : {"", "?corporate=a$b"}) {
+        std::string get = std::string("GET /api/v1/document") + query + " HTTP/1.1\r\n\r\n";
+        EXPECT_NE(std::string::npos,
+                  e.handle_document_GET(get, store).find("404 Not Found")) << query;
+    }
+}

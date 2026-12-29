@@ -20,6 +20,7 @@ container, so it takes several minutes. Not run in CI yet.
 | `accounts` | local, remote | login, permissions by role, create, update, delete, AWB prefix |
 | `inventory` | local, remote | create, read, quantity changes, bad input |
 | `shipments` | local, remote | create, bulk create, search, status updates, delete |
+| `documents` | local, remote | document upload and listing |
 | `logs` | local | no password, cookie, key or token in the server log |
 | `idp` | remote | authorize, login, token, userinfo, password reset, logout |
 

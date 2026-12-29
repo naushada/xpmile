@@ -45,6 +45,11 @@ def shipments():
     return {"xpmile.shipping": [], "xpmile.counters": []}
 
 
+def documents():
+    return {"xpmile.acme": [{"corporate": "acme", "userId": "u1", "file": "f1"}],
+            "xpmile.account": [account("cust", "Customer", "pw-c")]}
+
+
 def logs():
     return {"xpmile.account": [account("cust", "Customer", "pw-c")]}
 
@@ -79,4 +84,4 @@ def mongodb(records):
 
 
 backend, suite = sys.argv[1], sys.argv[2]
-{"mongodb": mongodb}[backend]({"accounts": accounts, "inventory": inventory, "shipments": shipments, "logs": logs, "idp": idp}[suite]())
+{"mongodb": mongodb}[backend]({"accounts": accounts, "inventory": inventory, "shipments": shipments, "documents": documents, "logs": logs, "idp": idp}[suite]())
