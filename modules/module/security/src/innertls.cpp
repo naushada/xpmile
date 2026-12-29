@@ -246,6 +246,7 @@ bool InnerTlsServer::accept()
 
 bool InnerTlsServer::send(const std::vector<std::uint8_t> &plaintext)
 {
+    std::lock_guard<std::mutex> lock(m_sslMu);
     int ret = SSL_write(m_ssl.get(), plaintext.data(), static_cast<int>(plaintext.size()));
     if (ret <= 0) {
         ERR_clear_error();
@@ -258,6 +259,7 @@ bool InnerTlsServer::recv(std::vector<std::uint8_t> &plaintext)
 {
     std::vector<std::uint8_t> wire;
     if (!m_transport.recv(wire)) return false;
+    std::lock_guard<std::mutex> lock(m_sslMu);
     if (!wire.empty())
         BIO_write(m_rbio, wire.data(), static_cast<int>(wire.size()));
 

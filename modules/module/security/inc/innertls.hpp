@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -100,7 +101,7 @@ public:
   /// Accept TLS handshake from client. Returns true on success.
   bool accept();
 
-  /// Send plaintext through the encrypted tunnel.
+  /// Send plaintext through the encrypted tunnel. Safe from any thread.
   bool send(const std::vector<std::uint8_t> &plaintext);
 
   /// Receive plaintext from the encrypted tunnel.
@@ -112,6 +113,10 @@ private:
   SslPtr      m_ssl;
   BIO        *m_rbio = nullptr;  // owned by m_ssl after SSL_set_bio
   BIO        *m_wbio = nullptr;  // owned by m_ssl after SSL_set_bio
+  // send() is called by many threads while another is in recv(), and OpenSSL
+  // does not allow that on one SSL object. Held for SSL and BIO calls, never
+  // while waiting for the transport to deliver.
+  std::mutex  m_sslMu;
 
   bool flush_wbio();
 };
