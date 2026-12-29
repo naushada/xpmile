@@ -250,6 +250,12 @@ ds::Array csv_values(const std::string &csv) {
   return out;
 }
 
+/// Whether a caller-supplied name can be used as a collection.
+bool usable_collection_name(const std::string &name) {
+  return !name.empty() && name.find('$') == std::string::npos &&
+         name.find('\0') == std::string::npos;
+}
+
 ds::Filter account_filter(const std::string &code) {
   return ds::Filter{}.equals("loginCredentials.accountCode", code);
 }
@@ -526,7 +532,8 @@ std::string MicroService::handle_POST(std::string &in, IMongodbClient &dbInst) {
                         : database_error();
 
   } else if (!uri.compare(0, 16, "/api/v1/document")) {
-    return (handle_document_POST(in, dbInst));
+    return data_store() ? handle_document_POST(in, *data_store())
+                        : database_error();
 
   } else if (!uri.compare(0, 13, "/api/v1/email")) {
     return (handle_email_POST(in, dbInst));
@@ -1130,45 +1137,37 @@ std::string MicroService::handle_inventory_POST(std::string &in,
 }
 
 std::string MicroService::handle_document_POST(std::string &in,
-                                               IMongodbClient &dbInst) {
-  auto &mc = static_cast<MongodbClient &>(dbInst);
-  /* Check for Query string */
+                                               ds::IDataStore &store) {
   Http http(in);
-  /* Action based on uri in get request */
-  std::string uri(http.uri());
+  if (http.uri() != "/api/v1/document")
+    return {};
 
-  ACE_DEBUG((LM_DEBUG, ACE_TEXT("%D [Worker:%t] %M %N:%l Request uri:%s\n"),
-             http.uri().c_str()));
-  if (!uri.compare("/api/v1/document")) {
-    std::string content = http.body();
-    std::string coll("attachment");
-
-    if (content.length()) {
-      ACE_DEBUG((LM_DEBUG,
-                 ACE_TEXT("%D [Worker:%t] %M %N:%l http body length %d \n"),
-                 content.length()));
-      if (auto v = mc.from_json(content, "corporate");
-          auto *p = std::get_if<std::string>(&v))
-        coll = *p + "_attachment";
-
-      std::string record =
-          dbInst.create_document(dbInst.get_database(), coll, content);
-
-      if (record.length()) {
-        std::string rsp("");
-        rsp = "{\"oid\" : \"" + record + "\"}";
-        return (build_responseOK(rsp));
-
-      } else {
-        std::string err("400 Bad Request");
-        std::string err_message(
-            "{\"status\" : \"faiure\", \"cause\" : \"attachment upload "
-            "failed\", \"errorCode\" : 400}");
-        return (build_responseERROR(err_message, err));
-      }
-    }
+  const std::string content = http.body();
+  ACE_DEBUG((LM_DEBUG,
+             ACE_TEXT("%D [Worker:%t] %M %N:%l http body length %zu\n"),
+             content.length()));
+  const auto attachment = document_from_json(content);
+  std::string coll("attachment");
+  if (attachment) {
+    const json body = json::parse(content, nullptr, false);
+    if (body.is_object() && body.contains("corporate") &&
+        body["corporate"].is_string())
+      coll = body["corporate"].get<std::string>() + "_attachment";
   }
-  return (std::string());
+  if (!attachment || !usable_collection_name(coll)) {
+    json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
+    return build_responseERROR(err.dump(), "400 Bad Request");
+  }
+
+  const auto created = store.insert_one({"xpmile", coll}, *attachment);
+  if (created.ok())
+    return build_responseOK("{\"oid\" : \"" + created.value + "\"}");
+  if (created.status == ds::Status::Unavailable)
+    return database_error();
+  json err = {{"status", "failure"},
+              {"cause", "attachment upload failed"},
+              {"error", 400}};
+  return build_responseERROR(err.dump(), "400 Bad Request");
 }
 
 std::string MicroService::handle_email_POST(std::string &in,
@@ -1253,7 +1252,8 @@ std::string MicroService::handle_GET(std::string &in, IMongodbClient &dbInst) {
     return data_store() ? handle_inventory_GET(in, *data_store())
                         : database_error();
   } else if (!uri.compare(0, 16, "/api/v1/document")) {
-    return (handle_document_GET(in, dbInst));
+    return data_store() ? handle_document_GET(in, *data_store())
+                        : database_error();
   } else if (!uri.compare(0, 15, "/api/v1/account")) {
     return data_store() ? handle_account_GET(in, *data_store())
                         : database_error();
@@ -1588,30 +1588,33 @@ std::string MicroService::handle_email_GET(std::string &in,
 }
 
 std::string MicroService::handle_document_GET(std::string &in,
-                                              IMongodbClient &dbInst) {
+                                              ds::IDataStore &store) {
   Http http(in);
   if (http.uri() != "/api/v1/document")
     return {};
 
-  const json projection = {{"_id", false}};
-  const auto collection = http.get_element("corporate");
+  const auto corporate = http.get_element("corporate");
   const auto userId = http.get_element("userId");
   const auto fileName = http.get_element("file");
 
-  json doc = {{"corporate", collection}};
-  if (!userId.empty()) {
-    doc["userId"] = userId;
-    doc["file"] = fileName;
+  ds::Filter filter;
+  filter.equals("corporate", corporate);
+  if (!userId.empty())
+    filter.equals("userId", userId).equals("file", fileName);
+
+  if (usable_collection_name(corporate)) {
+    const auto found =
+        store.find_many({"xpmile", corporate}, filter, {{}, {"_id"}});
+    if (!found.ok())
+      return database_error();
+    if (!found.value.empty()) {
+      std::string list("[");
+      for (const auto &item : found.value)
+        list += ds::mongo_json(item) + ",";
+      list.back() = ']';
+      return build_responseOK(list);
+    }
   }
-
-  ACE_DEBUG((LM_DEBUG,
-             ACE_TEXT("%D [Worker:%t] %M %N:%l attachment query:%s\n"),
-             doc.dump().c_str()));
-  std::string record =
-      dbInst.get_documents(collection, doc.dump(), projection.dump());
-
-  if (!record.empty())
-    return build_responseOK(record);
   json err = {
       {"status", "failure"}, {"cause", "Document not found"}, {"error", 404}};
   return build_responseERROR(err.dump(), "404 Not Found");

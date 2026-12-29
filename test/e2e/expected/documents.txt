@@ -1,0 +1,16 @@
+POST for a corporate 200 {"oid": "<id>"}
+POST without a corporate 200 {"oid": "<id>"}
+POST signed out 401 {"cause": "Login required", "error": 401, "status": "failure"}
+POST invalid json 400 {"cause": "Invalid JSON", "error": 400, "status": "failure"}
+POST array 400 {"cause": "Invalid JSON", "error": 400, "status": "failure"}
+POST empty body 400 {"cause": "Invalid JSON", "error": 400, "status": "failure"}
+POST field name starting with $ 400 {"cause": "attachment upload failed", "error": 400, "status": "failure"}
+GET seeded corporate 200 [{"corporate": "acme", "file": "f1", "userId": "u1"}]
+GET by user and file 200 [{"corporate": "acme", "file": "f1", "userId": "u1"}]
+GET wrong file 404 {"cause": "Document not found", "error": 404, "status": "failure"}
+GET unknown corporate 404 {"cause": "Document not found", "error": 404, "status": "failure"}
+GET what was uploaded 404 {"cause": "Document not found", "error": 404, "status": "failure"}
+GET another collection 404 {"cause": "Document not found", "error": 404, "status": "failure"}
+GET odd name 404 {"cause": "Document not found", "error": 404, "status": "failure"}
+GET no corporate 404 {"cause": "Document not found", "error": 404, "status": "failure"}
+GET seeded corporate again 200 [{"corporate": "acme", "file": "f1", "userId": "u1"}]
