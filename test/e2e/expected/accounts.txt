@@ -1,0 +1,84 @@
+login admin 200 {"loginCredentials": {"accountCode": "admin"}, "personalInfo": {"email": "admin@corp.test", "name": "admin name", "role": "Admin"}}
+login emp 200 {"loginCredentials": {"accountCode": "emp"}, "personalInfo": {"email": "emp@corp.test", "name": "emp name", "role": "Employee"}}
+login cust 200 {"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}
+login moved 200 {"loginCredentials": {"accountCode": "moved"}, "personalInfo": {"email": "moved@corp.test", "name": "moved name", "role": "Customer"}}
+login wrong password 401 {"cause": "Invalid Credentials", "error": 401, "status": "failure"}
+login unknown user 401 {"cause": "Invalid Credentials", "error": 401, "status": "failure"}
+login operator as value 400 {"cause": "Missing userId or password", "error": 400, "status": "failure"}
+GET nobody (all) 401 {"cause": "Login required", "error": 401, "status": "failure"}
+GET nobody ?accountCode=cust 401 {"cause": "Login required", "error": 401, "status": "failure"}
+GET nobody ?accountCode=cust2 401 {"cause": "Login required", "error": 401, "status": "failure"}
+GET nobody ?accountCode=nope 401 {"cause": "Login required", "error": 401, "status": "failure"}
+GET nobody ?userId=cust&password=pw-c 401 {"cause": "Login required", "error": 401, "status": "failure"}
+GET key (all) 200 [{"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}, {"loginCredentials": {"accountCode": "admin"}, "personalInfo": {"email": "admin@corp.test", "name": "admin name", "role": "Admin"}}, {"loginCredentials": {"accountCode": "cust2"}, "personalInfo": {"email": "cust2@corp.test", "name": "cust2 name", "role": "Customer"}}, {"loginCredentials": {"accountCode": "emp"}, "personalInfo": {"email": "emp@corp.test", "name": "emp name", "role": "Employee"}}, {"loginCredentials": {"accountCode": "moved"}, "personalInfo": {"email": "moved@corp.test", "name": "moved name", "role": "Customer"}}]
+GET key ?accountCode=cust 200 {"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}
+GET key ?accountCode=cust2 200 {"loginCredentials": {"accountCode": "cust2"}, "personalInfo": {"email": "cust2@corp.test", "name": "cust2 name", "role": "Customer"}}
+GET key ?accountCode=nope 400 {"cause": "Invalid Account Code", "error": 400, "status": "failure"}
+GET key ?userId=cust&password=pw-c 400 {"cause": "Invalid Credentials", "error": 404, "status": "failure"}
+GET admin (all) 200 [{"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}, {"loginCredentials": {"accountCode": "admin"}, "personalInfo": {"email": "admin@corp.test", "name": "admin name", "role": "Admin"}}, {"loginCredentials": {"accountCode": "cust2"}, "personalInfo": {"email": "cust2@corp.test", "name": "cust2 name", "role": "Customer"}}, {"loginCredentials": {"accountCode": "emp"}, "personalInfo": {"email": "emp@corp.test", "name": "emp name", "role": "Employee"}}, {"loginCredentials": {"accountCode": "moved"}, "personalInfo": {"email": "moved@corp.test", "name": "moved name", "role": "Customer"}}]
+GET admin ?accountCode=cust 200 {"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}
+GET admin ?accountCode=cust2 200 {"loginCredentials": {"accountCode": "cust2"}, "personalInfo": {"email": "cust2@corp.test", "name": "cust2 name", "role": "Customer"}}
+GET admin ?accountCode=nope 400 {"cause": "Invalid Account Code", "error": 400, "status": "failure"}
+GET admin ?userId=cust&password=pw-c 400 {"cause": "Invalid Credentials", "error": 404, "status": "failure"}
+GET emp (all) 200 [{"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}, {"loginCredentials": {"accountCode": "admin"}, "personalInfo": {"email": "admin@corp.test", "name": "admin name", "role": "Admin"}}, {"loginCredentials": {"accountCode": "cust2"}, "personalInfo": {"email": "cust2@corp.test", "name": "cust2 name", "role": "Customer"}}, {"loginCredentials": {"accountCode": "emp"}, "personalInfo": {"email": "emp@corp.test", "name": "emp name", "role": "Employee"}}, {"loginCredentials": {"accountCode": "moved"}, "personalInfo": {"email": "moved@corp.test", "name": "moved name", "role": "Customer"}}]
+GET emp ?accountCode=cust 200 {"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}
+GET emp ?accountCode=cust2 200 {"loginCredentials": {"accountCode": "cust2"}, "personalInfo": {"email": "cust2@corp.test", "name": "cust2 name", "role": "Customer"}}
+GET emp ?accountCode=nope 400 {"cause": "Invalid Account Code", "error": 400, "status": "failure"}
+GET emp ?userId=cust&password=pw-c 400 {"cause": "Invalid Credentials", "error": 404, "status": "failure"}
+GET cust (all) 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET cust ?accountCode=cust 200 {"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "cust name", "role": "Customer"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}
+GET cust ?accountCode=cust2 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET cust ?accountCode=nope 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET cust ?userId=cust&password=pw-c 400 {"cause": "Invalid Credentials", "error": 404, "status": "failure"}
+GET moved (all) 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET moved ?accountCode=cust 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET moved ?accountCode=cust2 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET moved ?accountCode=nope 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+GET moved ?userId=cust&password=pw-c 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+POST nobody create 401 {"cause": "Login required", "error": 401, "status": "failure"}
+POST key create 200 {"oid": "<id>"}
+POST admin create 200 {"oid": "<id>"}
+POST emp create 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+POST cust create 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+POST moved create 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+new account can log in 200 {"awbPrefix": "NW", "loginCredentials": {"accountCode": "new-admin"}, "personalInfo": {"big": 9999999999, "f": 2.5, "n": 5, "name": "N", "role": "Customer"}}
+POST invalid json 400 {"cause": "Invalid JSON", "error": 400, "status": "failure"}
+PUT nobody: own name 401 {"cause": "Login required", "error": 401, "status": "failure"}
+PUT nobody: own role 401 {"cause": "Login required", "error": 401, "status": "failure"}
+PUT nobody: other account 401 {"cause": "Login required", "error": 401, "status": "failure"}
+PUT nobody: unknown account 401 {"cause": "Login required", "error": 401, "status": "failure"}
+PUT nobody: blank password 401 {"cause": "Login required", "error": 401, "status": "failure"}
+PUT cust: own name 200 {"status": "success"}
+PUT cust: own role 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT cust: other account 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT cust: unknown account 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT cust: blank password 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT emp: own name 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT emp: own role 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT emp: other account 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT emp: unknown account 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT emp: blank password 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+PUT admin: own name 200 {"status": "success"}
+PUT admin: own role 200 {"status": "success"}
+PUT admin: other account 200 {"status": "success"}
+PUT admin: unknown account 400 {"cause": "Account Update Failed", "error": 400, "status": "failure"}
+PUT admin: blank password 400 {"cause": "Nothing to update", "error": 400, "status": "failure"}
+PUT key: own name 200 {"status": "success"}
+PUT key: own role 200 {"status": "success"}
+PUT key: other account 200 {"status": "success"}
+PUT key: unknown account 400 {"cause": "Account Update Failed", "error": 400, "status": "failure"}
+PUT key: blank password 400 {"cause": "Nothing to update", "error": 400, "status": "failure"}
+PUT clashing field names 400 {"cause": "Account Update Failed", "error": 400, "status": "failure"}
+PUT field name starting with $ 400 {"cause": "Account Update Failed", "error": 400, "status": "failure"}
+PUT own password 200 {"status": "success"}
+login with it 200 {"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "Renamed", "role": "Admin"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}
+shipment number prefix, single 200 ['CU']
+shipment number prefix, bulk 200 ['CU']
+DELETE cust cust2 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+DELETE emp cust2 403 {"cause": "Not allowed", "error": 403, "status": "failure"}
+DELETE admin  400 {"cause": "Missing accountCode", "error": 400, "status": "failure"}
+DELETE admin cust2 200 {"status": "success"}
+DELETE admin cust2 200 {"status": "success"}
+DELETE key new-key 200 {"status": "success"}
+DELETE cannot be widened 200 {"status": "success"}
+accounts at the end 200 [{"awbPrefix": "CU", "count": 3, "loginCredentials": {"accountCode": "cust"}, "personalInfo": {"email": "cust@corp.test", "name": "Renamed", "role": "Admin"}, "rate": 2.5, "since": {"$date": "1970-01-01T00:00:00Z"}, "tags": ["a", "b"]}, {"awbPrefix": "NW", "loginCredentials": {"accountCode": "new-admin"}, "personalInfo": {"big": 9999999999, "f": 2.5, "n": 5, "name": "N", "role": "Customer"}}, {"loginCredentials": {"accountCode": "admin"}, "personalInfo": {"email": "admin@corp.test", "name": "admin name", "role": "Admin"}}, {"loginCredentials": {"accountCode": "emp"}, "personalInfo": {"email": "emp@corp.test", "name": "emp name", "role": "Employee"}}, {"loginCredentials": {"accountCode": "moved"}, "personalInfo": {"email": "moved@corp.test", "name": "moved name", "role": "Customer"}}]
