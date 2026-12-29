@@ -344,7 +344,7 @@ are abbreviated; real files list every field.
 | `operations` | per role: `"any"` record or `"own"`; a role not listed may not |
 | `owner` | which field makes a record the caller's own |
 | `unique` | field combinations that must be unique (also on arrays) |
-| `unique_where` | unique only among matching records, e.g. one active signing key |
+| `unique_where` | unique only among matching records, e.g. one active signing key: `{ { fields = { "active" }, where = { active = true } } }` |
 | `once` | the field `claim_once` sets, e.g. `"consumed"` |
 | `expiry` | `{ field = "expiresAt", after = 0 }`: when a record may be purged |
 | `fields` | the fields |
