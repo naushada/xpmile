@@ -4,7 +4,7 @@
 /**
  * @file memory_store.hpp
  * @brief In-memory IDataStore for unit tests: equality and element filters on
- *        dotted paths, `set` and `append`, claim_once. Nothing else matches,
+ *        dotted paths, `set`, `append` and `increment`, claim_once. Nothing else matches,
  *        so a test cannot pass by accident.
  */
 
@@ -61,6 +61,12 @@ public:
           auto &slot = d[s.field];
           if (!std::holds_alternative<Array>(slot)) slot = Value(Array{});
           std::get<Array>(slot).push_back(s.value);
+        } else if (s.op == Change::Op::Increment) {
+          auto &slot = d[s.field];
+          if (std::holds_alternative<std::nullptr_t>(slot)) slot = Value(0);
+          const auto *now = std::get_if<std::int64_t>(&slot);
+          if (!now) return {Status::Invalid, 0, "not a number"};
+          slot = Value(*now + std::get<std::int64_t>(s.value));
         } else {
           return {Status::Invalid, 0, "unsupported change"};
         }
