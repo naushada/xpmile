@@ -19,6 +19,13 @@ def server_log():
 def _stop():
     for p in _processes:
         p.kill()
+    # not part of the answers: what the server said did not fit a schema
+    for program, path in _logs:
+        if program.endswith("uniservice"):
+            with open(path, errors="replace") as f:
+                for line in f:
+                    if "does not fit its schema" in line or "schemas:" in line:
+                        sys.stderr.write("schema| " + line.split(" ", 2)[-1])
 
 
 def _spawn(args, env=None):
@@ -62,7 +69,8 @@ def start(database="shopdb"):
     mode = sys.argv[1]
     uri = "mongodb://db:27017/" + database
     env = dict(os.environ, XPMILE_API_KEY=API_KEY, IDP_ISSUER="https://idp.test")
-    args = [BUILD + "/uniservice", "--server-port", str(PORT), "--server-worker", "2"]
+    args = [BUILD + "/uniservice", "--server-port", str(PORT), "--server-worker", "2",
+            "--schema-dir", "/src/modules/module/datastore/schema"]
     if mode == "local":
         args += ["--mongo-db-uri", uri]
     else:

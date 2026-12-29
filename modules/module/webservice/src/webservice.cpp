@@ -2647,7 +2647,7 @@ idp::IdpClientRegistry WebServer::idpClientRegistry() {
 
 WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
                      ACE_UINT32 workerPool, std::string dbUri,
-                     std::string dbConnPool, std::string dbName) {
+                     std::string dbConnPool, std::string dbName, ds::Schemas schemas) {
   std::string addr;
   addr.clear();
 
@@ -2685,7 +2685,8 @@ WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
 
   // mMongodbc = new MongodbClient(uri);
   auto local = std::make_unique<MongodbClient>(uri);
-  m_store   = std::make_unique<ds::MongoStore>(*local);
+  m_schemas = std::move(schemas);
+  use_store(std::make_unique<ds::MongoStore>(*local));
   mMongodbc = std::move(local);
   m_sessionManager = std::make_unique<sso::SessionManager>(*m_store, m_clock);
   init_sso();
@@ -2719,12 +2720,38 @@ WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
   }
 }
 
+void WebServer::use_store(std::unique_ptr<ds::IDataStore> database) {
+  m_database = std::move(database);
+  if (m_schemas.empty()) {
+    m_store = std::move(m_database);
+    return;
+  }
+  // Report only: a schema that is wrong about real data must not lose writes.
+  m_store = std::make_unique<ds::ValidatingStore>(
+      *m_database, m_schemas, ds::ValidatingStore::Mode::Report,
+      [this](const std::string &why) { report_schema_violation(why); });
+}
+
+void WebServer::report_schema_violation(const std::string &why) {
+  {
+    // Once each per run; a caller chooses field names, so there is a limit.
+    std::lock_guard<std::mutex> lock(m_reportMutex);
+    if (m_reported.size() >= 200 || !m_reported.insert(why).second)
+      return;
+  }
+  ACE_ERROR((LM_ERROR,
+             ACE_TEXT("%D [Schema:%t] %M %N:%l written, but does not fit its "
+                      "schema: %s\n"),
+             why.c_str()));
+}
+
 // ── Remote-DB (WebSocket proxy) constructor ────────────────────────────────────
 
 WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
                      ACE_UINT32 workerPool,
                      std::unique_ptr<IMongodbClient> db,
-                     std::unique_ptr<WsDbServer> wsServer)
+                     std::unique_ptr<WsDbServer> wsServer,
+                     ds::Schemas schemas)
 {
   if (ipStr.length()) {
     std::string addr = ipStr + ":" + std::to_string(listenPort);
@@ -2736,7 +2763,8 @@ WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
   m_stopMe    = false;
   mMongodbc   = std::move(db);
   m_wsDbServer = std::move(wsServer);
-  m_store = std::make_unique<ds::WsStore>(*m_wsDbServer);
+  m_schemas = std::move(schemas);
+  use_store(std::make_unique<ds::WsStore>(*m_wsDbServer));
   m_sessionManager = std::make_unique<sso::SessionManager>(*m_store, m_clock);
   init_sso();
   init_idp();

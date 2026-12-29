@@ -1,6 +1,7 @@
 #ifndef WEBSERVICE_HPP
 #define WEBSERVICE_HPP
 
+#include <set>
 #include <algorithm>
 #include <atomic>
 #include <fstream>
@@ -11,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "validating_store.hpp"
 #include "ace/Basic_Types.h"
 #include "ace/Event_Handler.h"
 #include "ace/Get_Opt.h"
@@ -78,6 +80,7 @@ enum class CommandArgumentName : std::uint32_t {
   TLS_CA,
   MIGRATE_PASSWORDS,
   DB_LOCATION,
+  SCHEMA_DIR,
   MAX_CMD_ARG
 };
 
@@ -386,7 +389,8 @@ public:
    * @param dbName     MongoDB database name.
    */
   WebServer(std::string _ip, ACE_UINT16 _port, ACE_UINT32 workerPool,
-            std::string dbUri, std::string dbConnPool, std::string dbName);
+            std::string dbUri, std::string dbConnPool, std::string dbName,
+            ds::Schemas schemas = {});
 
   /**
    * @brief Construct the server in remote-DB (WebSocket proxy) mode.
@@ -398,7 +402,8 @@ public:
    */
   WebServer(std::string _ip, ACE_UINT16 _port, ACE_UINT32 workerPool,
             std::unique_ptr<IMongodbClient> db,
-            std::unique_ptr<WsDbServer> wsServer = nullptr);
+            std::unique_ptr<WsDbServer> wsServer = nullptr,
+            ds::Schemas schemas = {});
   virtual ~WebServer();
 
   /// Start the reactor event loop; returns when the server stops.
@@ -488,6 +493,14 @@ private:
   std::vector<std::unique_ptr<MicroService>>::iterator m_currentWorker;
   std::unique_ptr<IMongodbClient> mMongodbc;
   sso::SystemClock                     m_clock;
+  /// The database itself, and what m_store does when there are schemas.
+  void use_store(std::unique_ptr<ds::IDataStore> database);
+  void report_schema_violation(const std::string &why);
+
+  ds::Schemas                          m_schemas;
+  std::mutex                           m_reportMutex;
+  std::set<std::string>                m_reported;
+  std::unique_ptr<ds::IDataStore>      m_database; // what m_store may wrap
   std::unique_ptr<ds::IDataStore>      m_store; // before what refers to it
   std::unique_ptr<sso::SessionManager> m_sessionManager;
   // SSO members. m_ssoMutex guards m_ssoRegistry and m_ssoProviders, which the

@@ -1,9 +1,11 @@
 #include "schema.hpp"
+#include "schema_dir.hpp"
 
 #include <gtest/gtest.h>
 
 #include <fstream>
 #include <sstream>
+#include <sys/stat.h>
 
 using ds::Access;
 using ds::load_schema;
@@ -259,7 +261,7 @@ TEST(SchemaFiles, AllLoad) {
         "idp/account", "idp/sessions", "idp/idp_clients", "idp/idp_signing_keys",
         "idp/idp_pending_auth", "idp/idp_codes", "idp/idp_access_tokens",
         "idp/password_reset_tokens"}) {
-    std::ifstream file(std::string(SCHEMA_DIR) + "/" + path + ".lua");
+    std::ifstream file(std::string(XPMILE_SCHEMA_DIR) + "/" + path + ".lua");
     ASSERT_TRUE(file) << path;
     std::stringstream source;
     source << file.rdbuf();
@@ -267,4 +269,24 @@ TEST(SchemaFiles, AllLoad) {
     ASSERT_TRUE(loaded.ok()) << loaded.error;
     EXPECT_EQ(loaded.value.ns + "/" + loaded.value.collection, path);
   }
+}
+
+TEST(SchemaDir, LoadsEveryShippedFile) {
+  const auto loaded = ds::load_schema_dir(XPMILE_SCHEMA_DIR);
+  ASSERT_TRUE(loaded.ok()) << loaded.error;
+  EXPECT_EQ(loaded.value.size(), 15u);
+  EXPECT_EQ(loaded.value.count("idp.account"), 1u);
+}
+
+TEST(SchemaDir, MissingAndWrongDirectories) {
+  EXPECT_EQ(ds::load_schema_dir("/nowhere").status, ds::Status::NotFound);
+  EXPECT_EQ(ds::load_schema_dir("/tmp").status, ds::Status::Invalid);
+  const std::string dir = ::testing::TempDir() + "schema_dir_test";
+  ::mkdir(dir.c_str(), 0700);
+  ::mkdir((dir + "/xpmile").c_str(), 0700);
+  std::ofstream(dir + "/xpmile/other.lua")
+      << "return { collection = 'c', namespace = 'xpmile', version = 1, fields = {} }";
+  const auto loaded = ds::load_schema_dir(dir);
+  EXPECT_EQ(loaded.status, ds::Status::Invalid);
+  EXPECT_NE(std::string::npos, loaded.error.find("describes xpmile.c")) << loaded.error;
 }

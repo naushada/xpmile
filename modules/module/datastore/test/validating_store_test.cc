@@ -20,7 +20,7 @@ const ds::Schemas &shipped() {
     ds::Schemas out;
     for (const char *name : {"xpmile/account", "xpmile/shipping", "xpmile/inventory",
                              "xpmile/sessions", "xpmile/sso_config", "idp/idp_clients"}) {
-      std::ifstream file(std::string(SCHEMA_DIR) + "/" + name + ".lua");
+      std::ifstream file(std::string(XPMILE_SCHEMA_DIR) + "/" + name + ".lua");
       std::stringstream source;
       source << file.rdbuf();
       const auto loaded = ds::load_schema(source.str(), name);

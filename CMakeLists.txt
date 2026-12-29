@@ -5,6 +5,8 @@ project(microservice)
 # include dirs, defines, and libs the library was built with.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XMLSEC REQUIRED xmlsec1-openssl)
+# Lua schema files (datastore/inc/schema.hpp).
+pkg_check_modules(LUA REQUIRED lua5.3)
 
 add_subdirectory(modules/module/mongodb)
 
@@ -54,6 +56,8 @@ add_executable(uniservice
     ${MODULE_WSDBPROXY_SOURCES}
     ${MODULE_SECURITY_SOURCES}
     ${MODULE_DATASTORE_SOURCES}
+    modules/module/datastore/src/schema/schema.cpp
+    modules/module/datastore/src/schema/schema_dir.cpp
 )
 target_link_libraries(uniservice pthread)
 target_link_libraries(uniservice ACE)
@@ -65,6 +69,8 @@ target_link_libraries(uniservice xml2)
 target_include_directories(uniservice PRIVATE ${XMLSEC_INCLUDE_DIRS})
 target_compile_options(uniservice PRIVATE ${XMLSEC_CFLAGS_OTHER})
 target_link_libraries(uniservice ${XMLSEC_LIBRARIES})
+target_include_directories(uniservice PRIVATE ${LUA_INCLUDE_DIRS})
+target_link_libraries(uniservice ${LUA_LIBRARIES})
 
 file(GLOB MODULE_WSDBAGENT_SOURCES "modules/module/wsdbagent/src/*.cpp")
 
