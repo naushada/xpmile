@@ -33,6 +33,7 @@ struct Field {
   Array                values;  ///< the allowed values; empty means any
   RoleAccess           access;
   std::string          table;   ///< child table of an array
+  std::optional<Type>  of;      ///< element type of an array of plain values
   Unique               unique_together; ///< on the members of an array
   std::map<std::string, Field> fields;  ///< members of an object or array
 };
