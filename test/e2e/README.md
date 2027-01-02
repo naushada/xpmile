@@ -10,6 +10,10 @@ test/e2e/run.sh --update                   # record new answers; review the diff
 E2E_RUNS=inventory:local test/e2e/run.sh   # one suite in one mode
 ```
 
+`E2E_BACKEND=postgres test/e2e/run.sh` runs the local-mode suites on PostgreSQL,
+against the same expected answers. It does not pass yet; the gaps are in
+`docs/design/sqldb/sqldb-tdd-plan.md`.
+
 Needs podman and the builder image (`./run.sh build-bootstrap`, or the published
 `docker.io/naushada/xpmile-cpp-builder:bootstrap`). Each run makes its own
 containers and network and removes them. It compiles the server inside the
@@ -28,7 +32,7 @@ Local and remote mode are compared with the same expected file. `idp` waits for
 the server's 60 s client reload.
 
 - `seed.py` makes the starting records; passwords are hashed and the signing key
-  generated at run time. A new backend adds a loader there.
+  generated at run time. Each backend has a loader there.
 - The expected files hold only what the API answers, never database internals,
   with ids removed and lists sorted.
 - A suite that cannot set itself up exits with an error, so it is never recorded.

@@ -71,7 +71,9 @@ def start(database="shopdb"):
     env = dict(os.environ, XPMILE_API_KEY=API_KEY, IDP_ISSUER="https://idp.test")
     args = [BUILD + "/uniservice", "--server-port", str(PORT), "--server-worker", "2",
             "--schema-dir", "/src/modules/module/datastore/schema"]
-    if mode == "local":
+    if os.environ.get("E2E_BACKEND") == "postgres":
+        args += ["--db-backend", "sql", "--sql-uri", os.environ["E2E_SQL_URI"]]
+    elif mode == "local":
         args += ["--mongo-db-uri", uri]
     else:
         c = _certificates()

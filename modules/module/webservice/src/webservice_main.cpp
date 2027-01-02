@@ -2,6 +2,7 @@
 
 #include "schema_dir.hpp"
 #include "postgres.hpp"
+#include "sql_store.hpp"
 #include "db_options.hpp"
 #include "emailservice.hpp"
 #include "webservice.hpp"
@@ -42,6 +43,7 @@ void print_usage(const char *prog) {
                       "                                   (default: /opt/xAPP/granada/schema)\n"
                       "  --db-backend   <mongo|sql>       Database kind          (default: mongo)\n"
                       "  --sql-uri                <uri>   postgresql:// address, with --db-backend sql\n"
+                      "                                   (sql is experimental, local only)\n"
                       "  --sql-plan                       Print the SQL the schemas need and exit\n"
                       "  --sql-apply                      Run that SQL and exit\n"
                       "  --migrate-passwords              Hash plain-text account passwords and exit\n"
@@ -77,6 +79,33 @@ int prepare_sql(const std::string &uri, const ds::Schemas &schemas, bool apply) 
     std::cerr << "The database matches the schemas.\n";
   else if (apply)
     std::cerr << "Applied " << plan.statements.size() << " statement(s).\n";
+  return 0;
+}
+
+/// Serves from PostgreSQL. It starts only if the tables match the schemas.
+int serve_sql(const std::string &uri, const ds::Schemas &schemas, const std::string &ip, int port,
+              int workers) {
+  const auto tables = sqldb::store_tables(schemas);
+  if (!tables.ok()) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), tables.error.c_str()));
+    return 1;
+  }
+  const sqldb::PostgresDialect dialect;
+  const auto plan = sqldb::plan_database(uri, tables.value, dialect);
+  if (!plan.ok()) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), plan.error.c_str()));
+    return 1;
+  }
+  if (!plan.value.statements.empty() || !plan.value.refused.empty()) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("the database does not match the schemas: see "
+                                  "--sql-plan, then --sql-apply\n")));
+    return 1;
+  }
+  ACE_ERROR((LM_ERROR, ACE_TEXT("PostgreSQL support is experimental: not every "
+                                "feature works on it yet\n")));
+  WebServer inst(ip, port, workers,
+                 std::make_unique<sqldb::SqlStore>(uri, schemas, dialect));
+  inst.start();
   return 0;
 }
 
@@ -191,7 +220,12 @@ int main(int argc, char *argv[]) {
       ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), schemas.error.c_str()));
       return 1;
     }
-    return prepare_sql(dbIn.sql_uri, schemas.value, dbIn.sql_apply);
+    if (dbIn.sql_plan || dbIn.sql_apply)
+      return prepare_sql(dbIn.sql_uri, schemas.value, dbIn.sql_apply);
+    SMTP::Account::instance().from_name(opt[idx(Arg::EMAIL_FROM_NAME)]);
+    SMTP::Account::instance().from_email(opt[idx(Arg::EMAIL_FROM_ID)]);
+    SMTP::Account::instance().from_password(opt[idx(Arg::EMAIL_FROM_PASSWORD)]);
+    return serve_sql(dbIn.sql_uri, schemas.value, opt[idx(Arg::SERVER_IP)], port, worker);
   }
 
   if (migrate) {

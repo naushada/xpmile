@@ -8,7 +8,13 @@ set -eu
 cd "$(dirname "$0")/../.."
 
 backend=${E2E_BACKEND:-mongodb}
-[ "$backend" = mongodb ] || { echo "no loader for backend '$backend' yet" >&2; exit 2; }
+case $backend in
+  mongodb) default_runs="accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote documents:local documents:remote idp:remote logs:local" ;;
+  # experimental: the server runs on it in local mode only
+  postgres) default_runs="accounts:local inventory:local shipments:local documents:local logs:local" ;;
+  *) echo "no loader for backend '$backend'" >&2; exit 2 ;;
+esac
+sql_uri=postgresql://postgres:throwaway@db/postgres
 update=
 [ "${1:-}" = --update ] && update=1
 
@@ -32,25 +38,51 @@ if ! podman build -f docker/Dockerfile.test \
 fi
 
 podman network create "$name" >/dev/null
-podman run -d --name "$name-db" --network "$name" --network-alias db docker.io/library/mongo:7 >/dev/null
-podman run -d --name "$name-app" --network "$name" -v "$PWD/test/e2e:/e2e:ro" xpmile-test sleep 3600 >/dev/null
+if [ "$backend" = postgres ]; then
+  podman run -d --name "$name-db" --network "$name" --network-alias db \
+    -e POSTGRES_PASSWORD=throwaway docker.io/library/postgres:16 >/dev/null
+else
+  podman run -d --name "$name-db" --network "$name" --network-alias db docker.io/library/mongo:7 >/dev/null
+fi
+podman run -d --name "$name-app" --network "$name" -v "$PWD/test/e2e:/e2e:ro" \
+  -e E2E_BACKEND="$backend" -e E2E_SQL_URI="$sql_uri" xpmile-test sleep 3600 >/dev/null
 
 echo "building the server and agent"
 podman exec "$name-app" sh -c 'cd /src/build && make -j4 uniservice wsdbagent >/tmp/make.log 2>&1 || { tail -30 /tmp/make.log; exit 1; }'
 
 tries=0
-until podman exec "$name-db" mongosh --quiet --eval 'db.runCommand({ping:1})' >/dev/null 2>&1; do
+database_ready() {
+  if [ "$backend" = postgres ]; then
+    podman exec "$name-db" pg_isready -q -h 127.0.0.1 -U postgres
+  else
+    podman exec "$name-db" mongosh --quiet --eval 'db.runCommand({ping:1})' >/dev/null 2>&1
+  fi
+}
+until database_ready; do
   tries=$((tries + 1)); [ $tries -lt 60 ] || { echo "database did not start" >&2; exit 1; }
   sleep 1
 done
 
 failed=0
 # suite:mode. Both modes of a suite must give the same answers.
-for run in ${E2E_RUNS:-accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote documents:local documents:remote idp:remote logs:local}; do
+for run in ${E2E_RUNS:-$default_runs}; do
   suite=${run%:*}
   mode=${run#*:}
-  podman exec "$name-app" python3 -B /e2e/seed.py "$backend" "$suite" >"$seed"
-  podman exec -i "$name-db" mongosh --quiet <"$seed" >/dev/null
+  if [ "$backend" = postgres ]; then
+    # empty tables, made by the server's own --sql-apply
+    podman exec "$name-db" psql -q -U postgres \
+      -c 'SET client_min_messages = warning; DROP SCHEMA IF EXISTS idp CASCADE; DROP SCHEMA IF EXISTS xpmile CASCADE'
+    podman exec "$name-app" /src/build/uniservice --db-backend sql --sql-uri "$sql_uri" \
+      --schema-dir /src/modules/module/datastore/schema --sql-apply >/dev/null 2>&1
+    podman exec "$name-db" psql -U postgres -Atc "SELECT json_object_agg(t, c) FROM (
+        SELECT table_schema || '.' || table_name AS t, json_agg(column_name) AS c
+        FROM information_schema.columns WHERE table_schema IN ('idp', 'xpmile') GROUP BY 1) x" |
+      podman exec -i "$name-app" python3 -B /e2e/seed.py "$backend" "$suite" >"$seed"
+    podman exec -i "$name-db" psql -q -v ON_ERROR_STOP=1 -U postgres <"$seed" >/dev/null
+  else
+    podman exec "$name-app" python3 -B /e2e/seed.py "$backend" "$suite" >"$seed"
+    podman exec -i "$name-db" mongosh --quiet <"$seed" >/dev/null
+  fi
   if ! podman exec "$name-app" python3 -B "/e2e/$suite.py" "$mode" >"$answers"; then
     # never compared, and never recorded
     echo "FAILED  $suite ($mode): the suite did not finish"

@@ -545,7 +545,7 @@ std::string MicroService::handle_POST(std::string &in, IMongodbClient &dbInst) {
 
 std::string MicroService::handle_config_POST(std::string &in,
                                              IMongodbClient &dbInst) {
-  auto &mc = static_cast<MongodbClient &>(dbInst);
+  ACE_UNUSED_ARG(dbInst);
   /* Check for Query string */
   Http http(in);
   /* Action based on uri in get request */
@@ -559,11 +559,11 @@ std::string MicroService::handle_config_POST(std::string &in,
                  ACE_TEXT("%D [Worker:%t] %M %N:%l http body length %d \n"),
                  content.length()));
       std::string ip_address;
-      if (auto v = mc.from_json(content, "ip_address");
+      if (auto v = MongodbClient::from_json(content, "ip_address");
           auto *p = std::get_if<std::string>(&v))
         ip_address = *p;
       std::string port;
-      if (auto v = mc.from_json(content, "port");
+      if (auto v = MongodbClient::from_json(content, "port");
           auto *p = std::get_if<std::string>(&v))
         port = *p;
       ACE_DEBUG((LM_DEBUG,
@@ -1172,7 +1172,7 @@ std::string MicroService::handle_document_POST(std::string &in,
 
 std::string MicroService::handle_email_POST(std::string &in,
                                             IMongodbClient &dbInst) {
-  auto &mc = static_cast<MongodbClient &>(dbInst);
+  ACE_UNUSED_ARG(dbInst);
   /* Check for Query string */
   Http http(in);
   /* Action based on uri in get request */
@@ -1192,22 +1192,22 @@ std::string MicroService::handle_email_POST(std::string &in,
     std::string from;
     std::string passwd;
 
-    if (auto v = mc.from_json(json_body, "to");
+    if (auto v = MongodbClient::from_json(json_body, "to");
         auto *p = std::get_if<JsonStrVec>(&v))
       out_vec = std::move(*p);
-    if (auto v = mc.from_json(json_body, "subject");
+    if (auto v = MongodbClient::from_json(json_body, "subject");
         auto *p = std::get_if<std::string>(&v))
       subj = *p;
-    if (auto v = mc.from_json(json_body, "emailbody");
+    if (auto v = MongodbClient::from_json(json_body, "emailbody");
         auto *p = std::get_if<std::string>(&v))
       body = *p;
-    if (auto v = mc.from_json(json_body, "files");
+    if (auto v = MongodbClient::from_json(json_body, "files");
         auto *p = std::get_if<JsonDocList>(&v))
       out_list = std::move(*p);
-    if (auto v = mc.from_json(json_body, "from");
+    if (auto v = MongodbClient::from_json(json_body, "from");
         auto *p = std::get_if<std::string>(&v))
       from = *p;
-    if (auto v = mc.from_json(json_body, "passwd");
+    if (auto v = MongodbClient::from_json(json_body, "passwd");
         auto *p = std::get_if<std::string>(&v))
       passwd = *p;
 
@@ -2743,6 +2743,46 @@ void WebServer::report_schema_violation(const std::string &why) {
              ACE_TEXT("%D [Schema:%t] %M %N:%l written, but does not fit its "
                       "schema: %s\n"),
              why.c_str()));
+}
+
+// ── SQL constructor ────────────────────────────────────────────────────────────
+
+WebServer::WebServer(std::string ipStr, ACE_UINT16 listenPort,
+                     ACE_UINT32 workerPool,
+                     std::unique_ptr<ds::IDataStore> store) {
+  if (ipStr.length()) {
+    std::string addr = ipStr + ":" + std::to_string(listenPort);
+    m_listen.set_address(addr.c_str(), addr.length());
+  } else {
+    m_listen.set_port_number(listenPort);
+  }
+
+  m_stopMe = false;
+  // Handlers are still passed a MongoDB client and use none of its data; this
+  // one is connected to nothing.
+  mMongodbc = std::make_unique<MongodbClient>();
+  m_store = std::move(store); // it checks its own writes
+  m_sessionManager = std::make_unique<sso::SessionManager>(*m_store, m_clock);
+  init_sso();
+  init_idp();
+  m_semaphore = std::make_unique<ACE_Semaphore>();
+
+  for (ACE_UINT32 cnt = 0; cnt < workerPool; ++cnt) {
+    auto *worker = new MicroService(ACE_Thread_Manager::instance(), *this);
+    worker->open();
+    semaphore().acquire();
+    m_workerPool.push_back(std::unique_ptr<MicroService>(worker));
+  }
+  m_currentWorker = std::end(m_workerPool);
+
+  int reuse_addr = 1;
+  if (m_server.open(m_listen, reuse_addr)) {
+    ACE_ERROR((LM_CRITICAL,
+               ACE_TEXT("%D [WebServer:%t] %M %N:%l "
+                        "WebServer (sql) failed to bind port:%d\n"),
+               listenPort));
+    ::exit(-1);
+  }
 }
 
 // ── Remote-DB (WebSocket proxy) constructor ────────────────────────────────────
