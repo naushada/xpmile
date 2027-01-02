@@ -1,9 +1,10 @@
 # Design: SQL database support with a Lua schema
 
 **Status:** Partly implemented, as of 2027-01-02. `IDataStore`, `MongoStore`,
-`WsStore`, the Lua schema loader, the schema files and write checks in report
-mode exist. PostgreSQL does not: there is no `SqlStore`, DDL generator,
-`--db-backend` or access control from the schema. The account rules in section
+`WsStore`, the Lua schema loader, the schema files, write checks in report
+mode, the DDL generator, `--sql-plan`, `--sql-apply` and `SqlStore` exist. The
+server cannot run on PostgreSQL yet, and there is no access control from the
+schema. The account rules in section
 4.1 are enforced today, but written by hand in C++ (pull request #102). Progress
 by phase is in [`sqldb-tdd-plan.md`](sqldb-tdd-plan.md#status).
 
@@ -37,7 +38,8 @@ the identity provider, files and counters.
   `--db-backend`, is a startup error.
 - A component that does not support the selected backend refuses to start.
 - The backend is chosen when an installation is first set up and stays for its
-  life. Switching is not supported, and no migration between backends is planned.
+  life. The one exception is a single planned migration from MongoDB to
+  PostgreSQL (section 1.4). There is no switching back and forth.
 
 ### 1.2 Database location
 
@@ -97,6 +99,19 @@ reaches the database. It must stay bound to `127.0.0.1`.
 **Done when:** the server and console work; `ss -ltn` shows no database port; a
 container without the volume, and a user outside the group, both fail to
 connect.
+
+### 1.4 Migrating an installation from MongoDB
+
+Decided 2027-01-02; nothing is built. It comes after phases 7 to 9, and the live
+installation stays on MongoDB until then.
+
+- A one-off copy with the application stopped. MongoDB is only read, so going
+  back is possible until new data is written to PostgreSQL.
+- Data must fit the schemas first: types, undeclared fields, required values and
+  uniqueness. `scripts/report-data-shape.js` lists what a database holds.
+- It carries stored files, the AWB counter, arrays (as child tables) and ids.
+- Record counts and sample records are compared before the switch.
+- It is rehearsed on a copy of the live data.
 
 ## 2. The database layer
 
@@ -605,6 +620,15 @@ SELECT $1, COALESCE(MAX("position") + 1, 0), $2
 
 All values are bound parameters; all identifiers come from the schema, never
 from the request.
+
+### 7.6 As built
+
+- `update` locks the matching rows, then applies the filter again before
+  changing them: waiting for a lock does not reread child tables.
+- An empty array and an absent one are the same: neither is returned.
+- `find_many` promises no order.
+- Only the fields a schema declares can be filtered on. Handlers that query
+  others get "invalid", where MongoDB matches nothing (section 12).
 
 ## 8. Behaviour both backends must share
 

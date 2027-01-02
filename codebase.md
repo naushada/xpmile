@@ -325,9 +325,11 @@ Tests: translation in `offtarget`; behaviour every store must have in `datastore
 
 ## sqldb module — SQL backend (started)
 
-`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. `plan_changes` compares the tables with what a database holds: it adds new tables, optional columns and indexes, and refuses everything else. `postgres.hpp` reads the catalog and applies the plan, through `libpq`. The server uses it for `--sql-plan` and `--sql-apply` only; there is no `SqlStore` yet.
+`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. `plan_changes` compares the tables with what a database holds: it adds new tables, optional columns and indexes, and refuses everything else. `postgres.hpp` reads the catalog and applies the plan, through `libpq`. The server uses it for `--sql-plan` and `--sql-apply` only.
 
-Tests: `ddl_test.cc` and `plan_test.cc` in `offtarget`; `postgres_test.cc` in `offtarget-db` (needs `XPMILE_TEST_SQL_URI`, and drops the `idp` and `xpmile` schemas there).
+`sql_store.hpp` is `ds::IDataStore` on PostgreSQL, with the query building in `sql_query.hpp` (pure, every value a bound parameter). **The server does not use it yet.**
+
+Tests: `ddl_test.cc` and `plan_test.cc` in `offtarget`; `sql_query_test.cc` too; `postgres_test.cc`, `sql_store_test.cc` and the shared behaviour tests in `offtarget-db` (needs `XPMILE_TEST_SQL_URI`, and drops the `idp` and `xpmile` schemas there).
 
 ---
 

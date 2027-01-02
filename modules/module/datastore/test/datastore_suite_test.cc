@@ -1,6 +1,8 @@
 // Behaviour every IDataStore must have (spec section 8). Runs against a real
 // database; SqlStore will run the same tests.
 #include "mongo_store.hpp"
+#include "postgres.hpp"
+#include "sql_store.hpp"
 #include "sso_config.hpp"
 #include "sso_provisioning.hpp"
 #include "sso_session.hpp"
@@ -13,6 +15,7 @@
 #include <thread>
 
 #include <gtest/gtest.h>
+#include <libpq-fe.h>
 
 namespace {
 
@@ -50,21 +53,66 @@ private:
   ds::IDataStore &m_agent;
 };
 
-class DataStore : public ::testing::TestWithParam<bool /*remote*/> {
+enum class Backend { Direct, Remote, Sql };
+
+/// PostgreSQL needs a schema: every field the tests below use.
+const char *kSqlFields = R"lua(
+  name = { type = 'string' }, s = { type = 'string' }, code = { type = 'string' },
+  x = { type = 'int' }, n = { type = 'int' }, i = { type = 'int' }, g = { type = 'int' },
+  extra = { type = 'int' }, keep = { type = 'int' }, drop = { type = 'int' },
+  b = { type = 'bool' }, consumed = { type = 'bool' },
+  f = { type = 'json' }, a = { type = 'json' },
+  t = { type = 'timestamp' }, d = { type = 'decimal' }, y = { type = 'bytes' },
+  o = { type = 'object', fields = {
+    k = { type = 'string' }, x = { type = 'int' }, y = { type = 'int' } } },
+)lua";
+
+class DataStore : public ::testing::TestWithParam<Backend> {
 protected:
+  /// A collection named after the test, with empty tables.
+  void set_up_sql(const std::string &name) {
+    const char *uri = std::getenv("XPMILE_TEST_SQL_URI");
+    if (!uri)
+      GTEST_SKIP() << "XPMILE_TEST_SQL_URI is not set";
+    const auto schema = ds::load_schema(
+        "return { collection = '" + name + "', namespace = 'xpmile', version = 1, fields = {" +
+            kSqlFields + "log = { type = 'array', of = 'string', table = '" + name + "_log' }," +
+            "ids = { type = 'array', table = '" + name + "_ids', fields = {" +
+            "  p = { type = 'string' }, s = { type = 'string' } } } } }",
+        "suite.lua");
+    ASSERT_TRUE(schema.ok()) << schema.error;
+    const auto counters = ds::load_schema(
+        "return { collection = 'counters', namespace = 'xpmile', version = 1,"
+        " fields = { seq = { type = 'int' } } }",
+        "counters.lua");
+    schemas = {{"xpmile." + name, schema.value}, {"xpmile.counters", counters.value}};
+    PGconn *db = PQconnectdb(uri);
+    PQclear(PQexec(db, "DROP SCHEMA IF EXISTS xpmile CASCADE"));
+    PQfinish(db);
+    const auto tables = sqldb::store_tables(schemas);
+    ASSERT_TRUE(tables.ok()) << tables.error;
+    const auto applied = sqldb::apply_database(uri, tables.value, dialect);
+    ASSERT_TRUE(applied.ok()) << applied.error;
+    store = std::make_unique<sqldb::SqlStore>(uri, schemas, dialect);
+    c = {"xpmile", name};
+  }
+
   void SetUp() override {
+    std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    name = name.substr(0, name.find('/'));
+    if (GetParam() == Backend::Sql) {
+      set_up_sql(name);
+      return;
+    }
     // Failing, not skipping: a silent skip would pass CI without testing.
     ASSERT_NE(nullptr, client()) << "set XPMILE_TEST_MONGO_URI";
     direct = std::make_unique<ds::MongoStore>(*client());
-    if (GetParam()) {
+    if (GetParam() == Backend::Remote) {
       loopback = std::make_unique<Loopback>(*direct);
       store = std::make_unique<ds::WsStore>(*loopback);
     } else {
       store = std::make_unique<ds::MongoStore>(*client());
     }
-    std::string name =
-        ::testing::UnitTest::GetInstance()->current_test_info()->name();
-    name = name.substr(0, name.find('/'));
     c = {"datastore_test", name};
     store->remove(c, Filter::all());
   }
@@ -75,6 +123,8 @@ protected:
   }
   std::size_t count(const Filter &f) { return store->find_many(c, f).value.size(); }
 
+  sqldb::PostgresDialect dialect;
+  ds::Schemas schemas;
   std::unique_ptr<ds::IDataStore> direct;
   std::unique_ptr<Loopback> loopback;
   std::unique_ptr<ds::IDataStore> store;
@@ -212,9 +262,12 @@ TEST_P(DataStore, Files) {
   EXPECT_EQ(Status::NotFound, store->get_file_by_id(id.value).status);
 }
 
-INSTANTIATE_TEST_SUITE_P(Stores, DataStore, ::testing::Bool(),
+INSTANTIATE_TEST_SUITE_P(Stores, DataStore,
+                         ::testing::Values(Backend::Direct, Backend::Remote, Backend::Sql),
                          [](const auto &info) {
-                           return info.param ? "Remote" : "Direct";
+                           return info.param == Backend::Sql      ? "Sql"
+                                  : info.param == Backend::Remote ? "Remote"
+                                                                  : "Direct";
                          });
 
 } // namespace

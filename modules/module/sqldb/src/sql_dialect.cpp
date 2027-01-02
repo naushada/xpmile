@@ -58,4 +58,22 @@ std::string PostgresDialect::catalog_type(ds::Type type) const {
   return {};
 }
 
+std::string PostgresDialect::placeholder(std::size_t n) const {
+  return "$" + std::to_string(n);
+}
+
+std::string PostgresDialect::timestamp_from_ms(const std::string &ms) const {
+  return "(timestamptz 'epoch' + " + ms + "::bigint * interval '1 millisecond')";
+}
+
+std::string PostgresDialect::ms_from_timestamp(const std::string &column) const {
+  return "(extract(epoch from " + column + ") * 1000)::bigint";
+}
+
+std::string PostgresDialect::next_counter(const std::string &table) const {
+  return "INSERT INTO " + table + " AS c (\"_id\", \"seq\") VALUES ($1, 1) "
+         "ON CONFLICT (\"_id\") DO UPDATE SET \"seq\" = COALESCE(c.\"seq\", 0) + 1 "
+         "RETURNING \"seq\"";
+}
+
 } // namespace sqldb

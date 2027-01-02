@@ -39,6 +39,9 @@ struct Table {
 /// Every table of every schema, each before the child tables of its arrays.
 ds::Result<std::vector<Table>> tables_of(const ds::Schemas &schemas);
 
+/// tables_of() and the table SqlStore keeps stored files in.
+ds::Result<std::vector<Table>> store_tables(const ds::Schemas &schemas);
+
 /// The SQL that creates @p tables in an empty database.
 std::string create_sql(const std::vector<Table> &tables, const ISqlDialect &dialect);
 
