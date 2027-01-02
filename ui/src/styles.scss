@@ -55,6 +55,12 @@ clr-header, .header {
     }
   }
 
+  .header-actions .text-size-toggle {
+    color: #ffffff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
   .header-actions .nav-link.nav-text {
     font-size: 0.8rem;
     color: rgba(255,255,255,0.85);

@@ -1,4 +1,5 @@
 import { Component, OnDestroy, OnInit } from '@angular/core';
+import { TextSizeService } from 'src/common/text-size.service';
 
 @Component({
   selector: 'app-root',
@@ -8,7 +9,8 @@ import { Component, OnDestroy, OnInit } from '@angular/core';
 export class AppComponent implements OnInit, OnDestroy {
   title = 'webui';
 
-  constructor() {
+  // injected so the saved text size applies on every page, login included
+  constructor(_textSize: TextSizeService) {
 
   }
   ngOnInit(): void {
