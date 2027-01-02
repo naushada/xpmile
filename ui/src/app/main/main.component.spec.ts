@@ -21,3 +21,23 @@ describe('MainComponent', () => {
     expect(component).toBeTruthy();
   });
 });
+
+describe('MainComponent saveProfile', () => {
+  it('sends only the name and photo', () => {
+    let sent: unknown;
+    const component = Object.create(MainComponent.prototype) as any;
+    component.loggedInUser = {
+      loginCredentials: { accountCode: 'cust' },
+      personalInfo: { role: 'Customer', email: 'cust@corp.test', name: 'Old' }
+    };
+    component.profileName = ' New ';
+    component.profilePhotoBase64 = 'data:image/jpeg;base64,AA==';
+    component.http = {
+      updateAccountInfo: (_: string, body: unknown) => { sent = body; return { subscribe: () => {} }; }
+    };
+
+    component.saveProfile();
+
+    expect(sent).toEqual({ personalInfo: { name: 'New', photoBase64: 'data:image/jpeg;base64,AA==' } });
+  });
+});
