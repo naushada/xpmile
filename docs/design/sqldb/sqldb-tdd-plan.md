@@ -34,6 +34,9 @@ Documents: PostgreSQL keeps every company's in one `xpmile.document` table
 On both, uploads are stored but never listed: `POST` writes to
 `<company>_attachment` and `GET` reads `<company>`.
 
+`./run.sh start sql` runs the app on PostgreSQL on one machine (see
+`docs/local-development.md`).
+
 **Order from here:** phase 5, then 6, then 4. The phases keep their numbers.
 Access control wraps either backend, so it can be added after `SqlStore`; until
 then the role checks written in C++ stay in place. MongoDB stays in report mode:

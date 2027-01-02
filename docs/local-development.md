@@ -67,6 +67,27 @@ unset in `.env`, or it will wait for `wsdbagent` instead.
 The session cookie is marked `Secure`. Use Chrome or Firefox: Safari may drop
 it over plain `http://localhost`.
 
+### On PostgreSQL (experimental)
+
+```sh
+./run.sh start sql     # builds, starts PostgreSQL + app, creates the first admin
+./run.sh logs sql
+./run.sh stop sql      # data preserved
+./run.sh clean sql     # delete the data
+```
+
+The first start prints the admin's user name and password once; set
+`ADMIN_USER` and `ADMIN_PASSWORD` to choose them. It is a separate stack with its
+own data: nothing is shared with or copied from MongoDB. Stop the MongoDB stack
+first, or set `HOST_PORT`. Each start sets a new API key unless
+`XPMILE_API_KEY` is set.
+
+At each start the tables are brought up to the schemas. A change that would lose
+data is refused and the server does not start; the log says which.
+
+Not available on PostgreSQL yet: remote mode (`wsdbagent`). Single sign-on and
+the identity provider are untested on it.
+
 ## 4. Verify against the running app
 
 ```sh
