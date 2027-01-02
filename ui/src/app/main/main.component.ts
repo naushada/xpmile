@@ -7,6 +7,7 @@ import { PubsubsvcService } from 'src/common/pubsubsvc.service';
 import { SessionService } from 'src/common/session.service';
 import { ShipmentStatsService } from 'src/common/shipment-stats.service';
 import { SubSink } from 'subsink';
+import { TextSizeService } from 'src/common/text-size.service';
 
 @Component({
   selector: 'app-main',
@@ -40,7 +41,7 @@ export class MainComponent implements OnInit, OnDestroy {
 
   subsink = new SubSink();
 
-  constructor(private pubsub: PubsubsvcService, public stats: ShipmentStatsService,
+  constructor(private pubsub: PubsubsvcService, public stats: ShipmentStatsService, public textSize: TextSizeService,
               private http: HttpsvcService, private session: SessionService,
               private router: Router) {
     this.subsink.sink = this.pubsub.onAccount.subscribe(

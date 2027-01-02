@@ -33,6 +33,16 @@
         <span class="nav-link nav-text" *ngIf="this.loggedInUser?.personalInfo?.role === 'Customer'">{{this.loggedInUser?.customerInfo?.companyName || this.loggedInUser?.loginCredentials?.accountCode}}</span>
         <span class="nav-link nav-text" *ngIf="this.loggedInUser?.personalInfo?.role !== 'Customer'">{{this.loggedInUser?.personalInfo?.name || this.loggedInUser?.loginCredentials?.accountCode}}</span>
         <clr-dropdown>
+            <button type="button" class="nav-icon text-size-toggle" clrDropdownTrigger aria-label="text size" title="Text size">Aa</button>
+            <clr-dropdown-menu *clrIfOpen clrPosition="bottom-right">
+                <label class="dropdown-header">Text size</label>
+                <button type="button" clrDropdownItem *ngFor="let size of textSize.sizes"
+                        [class.active]="textSize.current === size.id"
+                        [attr.aria-pressed]="textSize.current === size.id"
+                        (click)="textSize.select(size.id)">{{size.label}}</button>
+            </clr-dropdown-menu>
+        </clr-dropdown>
+        <clr-dropdown>
             <button type="button" class="nav-icon" clrDropdownTrigger aria-label="toggle settings menu">
                 <!-- If the logged-in user has uploaded a profile photo, show it
                      in place of the generic user icon. Photo is base64 inline
