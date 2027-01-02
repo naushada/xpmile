@@ -215,18 +215,20 @@ export class MainComponent implements OnInit, OnDestroy {
       this.profileError = 'Display name cannot be empty.';
       return;
     }
-    // Build a patched account doc — preserve everything else.
+    // Only what this dialog edits: the server refuses a non-admin's whole
+    // account, role and email included.
+    const changes = { name: this.profileName.trim(), photoBase64: this.profilePhotoBase64 };
+    // The copy kept here, with everything else as it was.
     const patched: Account = {
       ...(this.loggedInUser as Account),
       personalInfo: {
         ...this.loggedInUser!.personalInfo,
-        name:         this.profileName.trim(),
-        photoBase64:  this.profilePhotoBase64
+        ...changes
       }
     };
     this.profileSaving = true;
     this.profileError  = '';
-    this.http.updateAccountInfo(accCode, patched).subscribe({
+    this.http.updateAccountInfo(accCode, { personalInfo: changes } as Account).subscribe({
       next: () => {
         this.loggedInUser = patched;
         this.pubsub.emit_accountInfo(patched);
