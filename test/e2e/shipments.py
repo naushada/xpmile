@@ -8,7 +8,8 @@ DELETE = "/api/v1/shipment/awblist"
 ALL = ONE + "?fromDate=2000-01-01&toDate=2999-12-31"
 
 
-def shipment(awb=None, account="cust", day="2026-01-05", country="AE", **top):
+def shipment(awb=None, account="cust", day="2026-01-05", country="AE", alt=None, ref=None):
+    """A shipment as the screens send it: everything under "shipment"."""
     info = {"createdOn": day, "activity": [{"date": day, "event": "Document Created"}]}
     body = {"shipmentInformation": info, "senderInformation": {"accountNo": account},
             "receiverInformation": {"country": country, "name": "R"}}
@@ -16,7 +17,11 @@ def shipment(awb=None, account="cust", day="2026-01-05", country="AE", **top):
         body["awbno"] = awb
     else:
         body["isAutoGenerate"] = True
-    return dict({"shipment": body}, **top)
+    if alt:
+        body["altRefNo"] = alt
+    if ref:
+        body["senderInformation"]["referenceNo"] = ref
+    return {"shipment": body}
 
 
 def get(label, query):
@@ -24,8 +29,8 @@ def get(label, query):
 
 
 show("list when empty", "GET", ALL, key=True)
-show("create, number generated", "POST", ONE, shipment(accountCode="cust", altRefNo="ALT1", senderRefNo="S1"), key=True)
-show("create, number given", "POST", ONE, shipment("W1", account="cust2", day="2026-02-10", country="SA", accountCode="cust2", altRefNo="ALT2"), key=True)
+show("create, number generated", "POST", ONE, shipment(alt="ALT1", ref="S1"), key=True)
+show("create, number given", "POST", ONE, shipment("W1", account="cust2", day="2026-02-10", country="SA", alt="ALT2"), key=True)
 show("create without shipment", "POST", ONE, {"note": "x"}, key=True)
 show("create invalid json", "POST", ONE, "{nope", key=True)
 show("create array", "POST", ONE, [1], key=True)
@@ -55,11 +60,11 @@ def put(label, query, body):
 
 
 put("one, set a field", "?shipmentNo=W1&isSingleShipment=true", {"shipment.receiverInformation.name": "Renamed"})
-put("one, wrong account", "?shipmentNo=W1&isSingleShipment=true&accountCode=cust", {"altRefNo": "Z"})
+put("one, wrong account", "?shipmentNo=W1&isSingleShipment=true&accountCode=cust", {"shipment.altRefNo": "Z"})
 put("add activity to two", "?shipmentNo=W1,W3", {"date": "2026-04-01", "event": "Picked Up"})
 put("deliver", "?shipmentNo=W3", {"date": "2026-04-02", "event": "Proof of Delivery"})
 put("after delivery", "?shipmentNo=W3", {"date": "2026-04-03", "event": "Lost"})
-put("after delivery, one", "?shipmentNo=W3&isSingleShipment=true", {"altRefNo": "Z"})
+put("after delivery, one", "?shipmentNo=W3&isSingleShipment=true", {"shipment.altRefNo": "Z"})
 put("unknown awb", "?shipmentNo=nope", {"date": "2026-04-01", "event": "x"})
 get("after the updates", "?awbNo=W1,W3")
 put("invalid json", "?shipmentNo=W1", "{nope")
@@ -74,14 +79,14 @@ def left():
     print("   left:", sorted(s["shipment"].get("awbno", "") for s in json.loads(text)) if status == 200 else status)
 
 
-# as the web app stores them: the account and references only inside "shipment"
-web = shipment("WEB1", account="cust", day="2026-05-01")
-web["shipment"]["altRefNo"] = "WEBALT"
-show("create as the web app does", "POST", ONE, web, key=True)
-get("web record by awb", "?awbNo=WEB1")
-get("web record by awb and account", "?awbNo=WEB1&accountCode=cust")
-get("web record by alt ref", "?altRefNo=WEBALT")
-get("web record by date and account", "?fromDate=2026-05-01&toDate=2026-05-01&accountCode=cust")
+# spreadsheet uploads send numbers in some text fields
+sheet = shipment("W5", day="2026-05-01", alt=7001, ref=42)
+sheet["shipment"]["shipmentInformation"].update(numberOfItems=1, weight=2.5, codAmount=0)
+sheet["shipment"]["receiverInformation"]["phone"] = 971501234567
+show("bulk with numbers", "POST", BULK, [sheet], key=True)
+get("numbers, by alt ref", "?altRefNo=7001")
+get("numbers, by sender ref and account", "?senderRefNo=42&accountCode=cust")
+get("numbers, by date and account", "?fromDate=2026-05-01&toDate=2026-05-01&accountCode=cust")
 
 
 def delete(label, query, **caller):

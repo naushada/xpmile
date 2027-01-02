@@ -19,14 +19,15 @@ As of 2027-01-02.
 | 6: `SqlStore` | In progress | The server runs on it (experimental, local only) and refuses to start if the tables differ. `wsdbagent` cannot run it. See the gaps below |
 | 7 to 9: SSO, identity provider, finish | Not started | |
 
-**Gaps on PostgreSQL**, found by `E2E_BACKEND=postgres test/e2e/run.sh`
-(only `logs` passes):
+**On PostgreSQL** the five local-mode end-to-end suites pass. Still open:
 
-- Handlers filter on fields no schema declares (`altRefNo`, `senderRefNo`,
-  `accountCode` on shipments, `loginCredentials.accountPassword`). The answer is
-  500 where MongoDB finds nothing or matches stored data.
-- Writes with undeclared fields or wrong types are refused. The test data has
-  some on purpose; whether real clients send any is unchecked.
+- `DELETE /api/v1/shipment/awblist` filters on `shipmentNo` and `createdOn` at
+  the top of a record, which no shipment has: MongoDB deletes nothing and answers
+  success, PostgreSQL answers 400. Not changed, because correcting it starts
+  deleting records.
+- Writes with undeclared fields or wrong types are refused. The screens' fields
+  are declared, and numbers sent for a shipment's text fields are stored as text.
+- Existing MongoDB records may hold such numbers; the migration must convert them.
 
 Documents: PostgreSQL keeps every company's in one `xpmile.document` table
 (`document.lua`); MongoDB keeps a collection per company until the migration.

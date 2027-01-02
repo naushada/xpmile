@@ -19,7 +19,7 @@ for name, caller in who.items():
 
 for name, caller in who.items():
     new = {"loginCredentials": {"accountCode": "new-" + name, "accountPassword": "pw-n"},
-           "personalInfo": {"role": "Customer", "name": "N", "n": 5, "f": 2.5, "big": 9999999999},
+           "personalInfo": {"role": "Customer", "name": "N", "city": "Riyadh"},
            "awbPrefix": "NW"}
     show("POST %s create" % name, "POST", A, new, **caller)
 show("new account can log in", "POST", LOGIN, {"userId": "new-admin", "password": "pw-n"})

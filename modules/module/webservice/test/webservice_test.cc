@@ -1241,6 +1241,51 @@ TEST(ShipmentWriteTest, BadBodyIs400_AndStoresNothing)
     EXPECT_EQ(store.updates, 0);
 }
 
+// What the screens store: everything under "shipment".
+static const char *kScreenShipment =
+    "{\"shipment\":{\"awbno\":\"W1\",\"altRefNo\":\"A1\","
+    "\"senderInformation\":{\"accountNo\":\"c1\",\"referenceNo\":\"S1\"}}}";
+
+TEST(ShipmentSearchTest, ByReferencesAndAccountAsStored)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    std::string create = make_post("/api/v1/shipment/shipping", kScreenShipment);
+    ASSERT_NE(std::string::npos, e.handle_shipment_POST(create, store).find("200 OK"));
+    for (const char *query : {"altRefNo=A1", "senderRefNo=S1", "awbNo=W1&accountCode=c1"}) {
+        std::string get = std::string("GET /api/v1/shipment/shipping?") + query + " HTTP/1.1\r\n\r\n";
+        EXPECT_NE(std::string::npos, e.handle_shipment_GET(get, store).find("200 OK")) << query;
+    }
+    std::string other = "GET /api/v1/shipment/shipping?awbNo=W1&accountCode=c2 HTTP/1.1\r\n\r\n";
+    EXPECT_NE(std::string::npos, e.handle_shipment_GET(other, store).find("400 Bad Request"));
+    std::string update = make_put(
+        "/api/v1/shipment/shipping?shipmentNo=W1&isSingleShipment=true&accountCode=c1", "",
+        "{\"shipment.receiverInformation.name\":\"R\"}");
+    EXPECT_NE(std::string::npos, e.handle_shipment_PUT(update, store).find("200 OK"));
+}
+
+// Spreadsheet uploads send numbers where the screens' own forms send text.
+TEST(ShipmentWriteTest, NumbersForTextFieldsAreStoredAsText)
+{
+    MicroService e;
+    ds::test::MemoryStore store;
+    const std::string body =
+        "{\"shipment\":{\"awbno\":123,\"altRefNo\":45,"
+        "\"shipmentInformation\":{\"numberOfItems\":1,\"weight\":2.5,"
+        "\"activity\":[{\"time\":9}]},"
+        "\"receiverInformation\":{\"phone\":971501234567}}}";
+    std::string create = make_post("/api/v1/shipment/shipping", body);
+    ASSERT_NE(std::string::npos, e.handle_shipment_POST(create, store).find("\"awbno\":\"123\""));
+    std::string bulk = make_post("/api/v1/shipment/bulk/shipping", "[" + body + "]");
+    ASSERT_NE(std::string::npos, e.handle_shipment_POST(bulk, store).find("200 OK"));
+    for (const auto &record : store.at("xpmile.shipping")) {
+        const std::string text = ds::test::to_json(record).dump();
+        for (const char *want : {"\"awbno\":\"123\"", "\"altRefNo\":\"45\"", "\"numberOfItems\":\"1\"",
+                                 "\"weight\":\"2.5\"", "\"time\":\"9\"", "\"phone\":\"971501234567\""})
+            EXPECT_NE(std::string::npos, text.find(want)) << want << " in " << text;
+    }
+}
+
 // ── documents ────────────────────────────────────────────────────────────────
 
 TEST(DocumentTest, UploadGoesToTheCorporatesCollection_AndBadInputStoresNothing)
