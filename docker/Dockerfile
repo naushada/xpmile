@@ -22,7 +22,7 @@ FROM ${BUILDER_IMAGE} AS cpp-builder
 RUN apt-get -o Acquire::Check-Date=false update \
  && apt-get install -y --no-install-recommends \
         pkg-config libxml2-dev libxmlsec1-dev libxmlsec1-openssl \
-        liblua5.3-dev \
+        liblua5.3-dev libpq-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # Build uniservice
@@ -143,6 +143,7 @@ RUN apt-get -o Acquire::Check-Date=false update \
     libxmlsec1 \
     libxmlsec1-openssl \
     liblua5.3-0 \
+    libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
 # ACE/TAO shared libraries (installed at non-standard prefix)

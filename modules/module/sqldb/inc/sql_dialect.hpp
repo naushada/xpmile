@@ -18,6 +18,9 @@ public:
   /// The column type for a plain field type; empty for Object and Array.
   virtual std::string column_type(ds::Type type) const = 0;
 
+  /// The same type as the database's catalog names it.
+  virtual std::string catalog_type(ds::Type type) const = 0;
+
   /// A name from a schema, quoted.
   virtual std::string quote(const std::string &name) const;
   /// A string, integer or bool as it is written in SQL; empty for anything else.
@@ -27,6 +30,7 @@ public:
 class PostgresDialect : public ISqlDialect {
 public:
   std::string column_type(ds::Type type) const override;
+  std::string catalog_type(ds::Type type) const override;
 };
 
 } // namespace sqldb

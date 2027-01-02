@@ -43,4 +43,19 @@ std::string PostgresDialect::column_type(ds::Type type) const {
   return {};
 }
 
+std::string PostgresDialect::catalog_type(ds::Type type) const {
+  switch (type) {
+  case ds::Type::String: return "text C"; // the type and its collation
+  case ds::Type::Int: return "int8";
+  case ds::Type::Decimal: return "numeric";
+  case ds::Type::Bool: return "bool";
+  case ds::Type::Timestamp: return "timestamptz";
+  case ds::Type::Bytes: return "bytea";
+  case ds::Type::Json: return "jsonb";
+  case ds::Type::Object:
+  case ds::Type::Array: break;
+  }
+  return {};
+}
+
 } // namespace sqldb

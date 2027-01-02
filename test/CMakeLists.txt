@@ -7,6 +7,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(XMLSEC REQUIRED xmlsec1-openssl)
 # Lua schema files (datastore/inc/schema.hpp).
 pkg_check_modules(LUA REQUIRED lua5.3)
+pkg_check_modules(LIBPQ REQUIRED libpq)
 
 include_directories(/usr/local/include/mongocxx/v_noabi)
 include_directories(/usr/local/include/bsoncxx/v_noabi)
@@ -138,7 +139,8 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/datastore/test/validating_store_test.cc"
     "../modules/module/sqldb/src/sql_dialect.cpp"
     "../modules/module/sqldb/src/ddl.cpp"
-    "../modules/module/sqldb/test/ddl_test.cc")
+    "../modules/module/sqldb/test/ddl_test.cc"
+    "../modules/module/sqldb/test/plan_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that
@@ -204,6 +206,17 @@ add_executable(offtarget-db
     ../modules/module/sso/src/sso_util.cpp
     ../modules/module/sso/src/sso_config.cpp
     ../modules/module/sso/src/sso_provisioning.cpp
-    ../modules/module/datastore/test/datastore_suite_test.cc)
+    ../modules/module/datastore/test/datastore_suite_test.cc
+    ../modules/module/datastore/src/schema/schema.cpp
+    ../modules/module/datastore/src/schema/schema_dir.cpp
+    ../modules/module/datastore/src/validating_store.cpp
+    ../modules/module/sqldb/src/sql_dialect.cpp
+    ../modules/module/sqldb/src/ddl.cpp
+    ../modules/module/sqldb/src/postgres.cpp
+    ../modules/module/sqldb/test/postgres_test.cc)
+target_include_directories(offtarget-db PRIVATE ${LUA_INCLUDE_DIRS} ${LIBPQ_INCLUDE_DIRS})
+target_compile_definitions(offtarget-db PRIVATE
+    XPMILE_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../modules/module/datastore/schema")
 target_link_libraries(offtarget-db
-    gtest_main gtest pthread bsoncxx mongocxx ACE ssl crypto)
+    gtest_main gtest pthread bsoncxx mongocxx ACE ssl crypto
+    ${LUA_LIBRARIES} ${LIBPQ_LIBRARIES})

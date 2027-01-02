@@ -67,21 +67,21 @@ TEST(SqlDdl, RequiredDefaultAndUnique) {
   EXPECT_TRUE(has(out, "\"a__code\" text COLLATE \"C\" NOT NULL")) << out;
   EXPECT_TRUE(has(out, "\"n\" bigint DEFAULT 7")) << out;
   EXPECT_TRUE(has(out, "DEFAULT 'it''s'")) << out;
-  EXPECT_TRUE(has(out, "UNIQUE (\"a__code\")")) << out;
+  EXPECT_TRUE(has(out, "CREATE UNIQUE INDEX \"t_a__code_uidx\"")) << out;
 }
 
 TEST(SqlDdl, IndexAndCombinedUnique) {
   const auto out = sql(one("a = { type = 'string', index = true },"
                            "b = { type = 'object', fields = { c = { type = 'string' } } }",
                            "unique = { { 'a', 'b.c' } },"));
-  EXPECT_TRUE(has(out, "UNIQUE (\"a\", \"b__c\")")) << out;
+  EXPECT_TRUE(has(out, "CREATE UNIQUE INDEX \"t_a_b__c_uidx\" ON \"xpmile\".\"t\" (\"a\", \"b__c\")")) << out;
   EXPECT_TRUE(has(out, "CREATE INDEX \"t_a_idx\" ON \"xpmile\".\"t\" (\"a\");\n")) << out;
 }
 
 TEST(SqlDdl, UniqueAmongMatchingRecords) {
   const auto out = sql(one("on_ = { type = 'bool' }",
                            "unique_where = { { fields = { 'on_' }, where = { on_ = true } } },"));
-  EXPECT_TRUE(has(out, "CREATE UNIQUE INDEX \"t_on__uidx\" ON \"xpmile\".\"t\" (\"on_\")"
+  EXPECT_TRUE(has(out, "CREATE UNIQUE INDEX \"t_on__wuidx\" ON \"xpmile\".\"t\" (\"on_\")"
                        " WHERE \"on_\" = TRUE;\n"))
       << out;
 }
@@ -98,7 +98,6 @@ TEST(SqlDdl, ArraysBecomeChildTables) {
                        "  \"k\" text COLLATE \"C\" NOT NULL,\n"
                        "  \"v\" bigint,\n"
                        "  PRIMARY KEY (\"parent_id\", \"position\"),\n"
-                       "  UNIQUE (\"k\", \"v\"),\n"
                        "  FOREIGN KEY (\"parent_id\") REFERENCES \"xpmile\".\"t\" (\"_id\")"
                        " ON DELETE CASCADE\n"
                        ");\n"))

@@ -97,6 +97,10 @@ Parses command-line flags with `ACE_Get_Opt`, then:
 | `--email-from-name/id/password` | — | Outgoing email credentials |
 | `--db-location` | `local` | `local` or `remote` (through ws-db-agent) |
 | `--remote-db` | off | Same as `--db-location remote` |
+| `--db-backend` | `mongo` | `mongo` or `sql`. With `sql` the server only prepares the database (below) and exits |
+| `--sql-uri` | | `postgresql://` address; `PGPASSWORD` keeps the password off the command line |
+| `--sql-plan` | off | Print the SQL that the schemas need, to stdout. Exit 2 if a change is refused |
+| `--sql-apply` | off | Run that SQL in one transaction, and print it |
 | `--agent-port` | — | Dedicated mTLS port for wsdbagent (self-hosted only) |
 | `--tls-cert` | — | Server certificate PEM (mTLS mode) |
 | `--tls-key` | — | Server private key PEM (mTLS mode) |
@@ -321,9 +325,9 @@ Tests: translation in `offtarget`; behaviour every store must have in `datastore
 
 ## sqldb module — SQL backend (started)
 
-`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. **Only the tests use it:** there is no database connection, no `--sql-plan` or `--sql-apply`, and no `SqlStore` yet.
+`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. `plan_changes` compares the tables with what a database holds: it adds new tables, optional columns and indexes, and refuses everything else. `postgres.hpp` reads the catalog and applies the plan, through `libpq`. The server uses it for `--sql-plan` and `--sql-apply` only; there is no `SqlStore` yet.
 
-Tests: `sqldb/test/ddl_test.cc`, in `offtarget`.
+Tests: `ddl_test.cc` and `plan_test.cc` in `offtarget`; `postgres_test.cc` in `offtarget-db` (needs `XPMILE_TEST_SQL_URI`, and drops the `idp` and `xpmile` schemas there).
 
 ---
 
