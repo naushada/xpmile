@@ -1,3 +1,4 @@
+#include "schema_dir.hpp"
 #include "db_options.hpp"
 #include "emailservice.hpp"
 #include "webservice.hpp"
@@ -34,6 +35,8 @@ void print_usage(const char *prog) {
                       "  --tls-cert               <path>  Server certificate (PEM, mTLS mode)\n"
                       "  --tls-key                <path>  Server private key  (PEM, mTLS mode)\n"
                       "  --tls-ca                 <path>  CA cert for verifying agent cert (PEM)\n"
+                      "  --schema-dir             <path>  Lua schema files\n"
+                      "                                   (default: /opt/xAPP/granada/schema)\n"
                       "  --migrate-passwords              Hash plain-text account passwords and exit\n"
 "  --help                           Show this help\n"),
              prog));
@@ -48,7 +51,7 @@ int main(int argc, char *argv[]) {
 
   std::array<std::string, N> opt{};
 
-  ACE_Get_Opt args(argc, argv, ACE_TEXT("s:p:w:u:c:d:n:i:o:a:e:k:q:l:rhm"), 1);
+  ACE_Get_Opt args(argc, argv, ACE_TEXT("s:p:w:u:c:d:n:i:o:a:e:k:q:l:f:rhm"), 1);
   args.long_option(ACE_TEXT("server-ip"),               's', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("server-port"),             'p', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("server-worker"),           'w', ACE_Get_Opt::ARG_REQUIRED);
@@ -59,6 +62,7 @@ int main(int argc, char *argv[]) {
   args.long_option(ACE_TEXT("email-from-id"),           'i', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("email-from-password"),     'o', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("db-location"),             'l', ACE_Get_Opt::ARG_REQUIRED);
+  args.long_option(ACE_TEXT("schema-dir"),              'f', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("remote-db"),               'r', ACE_Get_Opt::NO_ARG);
   args.long_option(ACE_TEXT("agent-port"),              'a', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("tls-cert"),                'e', ACE_Get_Opt::ARG_REQUIRED);
@@ -83,6 +87,7 @@ int main(int argc, char *argv[]) {
     {'k', Arg::TLS_KEY},
     {'q', Arg::TLS_CA},
     {'l', Arg::DB_LOCATION},
+    {'f', Arg::SCHEMA_DIR},
   };
 
   int c;
@@ -152,6 +157,24 @@ int main(int argc, char *argv[]) {
   SMTP::Account::instance().from_email(opt[idx(Arg::EMAIL_FROM_ID)]);
   SMTP::Account::instance().from_password(opt[idx(Arg::EMAIL_FROM_PASSWORD)]);
 
+  // The image ships the files at the default place. A build without them runs
+  // unchecked; files that are there, or were asked for, must load.
+  const std::string &given = opt[idx(Arg::SCHEMA_DIR)];
+  auto schemas = ds::load_schema_dir(given.empty() ? "/opt/xAPP/granada/schema" : given);
+  if (schemas.ok()) {
+    ACE_DEBUG((LM_DEBUG,
+               ACE_TEXT("%D [WebServer:%t] %M %N:%l %B schemas: writes that do "
+                        "not fit are reported\n"),
+               schemas.value.size()));
+  } else if (given.empty() && schemas.status == ds::Status::NotFound) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%D [WebServer:%t] %M %N:%l %s: writes are "
+                                  "not checked\n"), schemas.error.c_str()));
+  } else {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%D [WebServer:%t] %M %N:%l %s\n"),
+               schemas.error.c_str()));
+    return -1;
+  }
+
   if (remoteDb) {
     const std::string &agentPort = opt[idx(Arg::AGENT_PORT)];
     const std::string &tlsCert   = opt[idx(Arg::TLS_CERT)];
@@ -180,13 +203,15 @@ int main(int argc, char *argv[]) {
 
     auto proxy = std::make_unique<WsMongodbProxy>(*wsServer);
     WebServer inst(opt[idx(Arg::SERVER_IP)], port, worker,
-                   std::move(proxy), std::move(wsServer));
+                   std::move(proxy), std::move(wsServer),
+                   std::move(schemas.value));
     inst.start();
   } else {
     WebServer inst(opt[idx(Arg::SERVER_IP)], port, worker,
                    opt[idx(Arg::DB_URI)],
                    opt[idx(Arg::DB_CONN_POOL)],
-                   opt[idx(Arg::DB_NAME)]);
+                   opt[idx(Arg::DB_NAME)],
+                   std::move(schemas.value));
     inst.start();
   }
   return 0;

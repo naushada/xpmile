@@ -131,6 +131,7 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/wsdbproxy/src/ws_store.cpp"
     "../modules/module/datastore/test/wire_test.cc"
     "../modules/module/datastore/src/schema/schema.cpp"
+    "../modules/module/datastore/src/schema/schema_dir.cpp"
     "../modules/module/datastore/test/schema_test.cc"
     "../modules/module/datastore/src/validating_store.cpp"
     "../modules/module/datastore/test/validating_store_test.cc")
@@ -182,7 +183,7 @@ target_link_libraries(offtarget ${XMLSEC_LIBRARIES})
 target_include_directories(offtarget PRIVATE ${LUA_INCLUDE_DIRS})
 target_link_libraries(offtarget ${LUA_LIBRARIES})
 target_compile_definitions(offtarget PRIVATE
-    SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../modules/module/datastore/schema")
+    XPMILE_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../modules/module/datastore/schema")
 
 add_test(offtarget_gtests offtarget)
 gtest_discover_tests(offtarget)

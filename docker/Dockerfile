@@ -142,6 +142,7 @@ RUN apt-get -o Acquire::Check-Date=false update \
     libxml2 \
     libxmlsec1 \
     libxmlsec1-openssl \
+    liblua5.3-0 \
     && rm -rf /var/lib/apt/lists/*
 
 # ACE/TAO shared libraries (installed at non-standard prefix)
@@ -173,6 +174,9 @@ COPY --from=cpp-builder /src/agent-certs/ /opt/xAPP/granada/agent-certs/
 # Angular distributions — marvel SPA + IdP login portal.
 # Same image deploys to both Heroku apps; each dyno effectively
 # uses one of these two trees (marvel → /webui/, idp → /idp/).
+# Schema files the server loads at start-up.
+COPY modules/module/datastore/schema /opt/xAPP/granada/schema
+
 RUN mkdir -p /opt/xAPP/webgui
 COPY --from=ui-builder     /ui/dist/webui    /opt/xAPP/webgui/webui
 COPY --from=ui-idp-builder /ui-idp/dist/ui-idp /opt/xAPP/webgui/idp
