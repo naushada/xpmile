@@ -81,6 +81,10 @@ enum class CommandArgumentName : std::uint32_t {
   MIGRATE_PASSWORDS,
   DB_LOCATION,
   SCHEMA_DIR,
+  DB_BACKEND,
+  SQL_URI,
+  SQL_PLAN,
+  SQL_APPLY,
   MAX_CMD_ARG
 };
 

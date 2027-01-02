@@ -7,6 +7,8 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(XMLSEC REQUIRED xmlsec1-openssl)
 # Lua schema files (datastore/inc/schema.hpp).
 pkg_check_modules(LUA REQUIRED lua5.3)
+# PostgreSQL client, for --sql-plan / --sql-apply (sqldb/inc/postgres.hpp).
+pkg_check_modules(LIBPQ REQUIRED libpq)
 
 add_subdirectory(modules/module/mongodb)
 
@@ -21,6 +23,7 @@ include_directories(modules/module/webservice/inc)
 include_directories(modules/module/http/inc)
 include_directories(modules/module/mongodb/inc)
 include_directories(modules/module/datastore/inc)
+include_directories(modules/module/sqldb/inc)
 include_directories(modules/module/email/inc)
 include_directories(modules/module/sso/inc)
 include_directories(modules/module/inhouseidp/inc)
@@ -45,6 +48,7 @@ file(GLOB MODULE_WHATSAPP_SOURCES   "modules/module/whatsapp/src/*.cpp")
 file(GLOB MODULE_WSDBPROXY_SOURCES  "modules/module/wsdbproxy/src/*.cpp")
 file(GLOB MODULE_SECURITY_SOURCES  "modules/module/security/src/*.cpp")
 file(GLOB MODULE_DATASTORE_SOURCES "modules/module/datastore/src/*.cpp")
+file(GLOB MODULE_SQLDB_SOURCES     "modules/module/sqldb/src/*.cpp")
 
 add_executable(uniservice
     ${MODULE_WEBSERVICE_SOURCES}
@@ -58,6 +62,7 @@ add_executable(uniservice
     ${MODULE_DATASTORE_SOURCES}
     modules/module/datastore/src/schema/schema.cpp
     modules/module/datastore/src/schema/schema_dir.cpp
+    ${MODULE_SQLDB_SOURCES}
 )
 target_link_libraries(uniservice pthread)
 target_link_libraries(uniservice ACE)
@@ -71,6 +76,8 @@ target_compile_options(uniservice PRIVATE ${XMLSEC_CFLAGS_OTHER})
 target_link_libraries(uniservice ${XMLSEC_LIBRARIES})
 target_include_directories(uniservice PRIVATE ${LUA_INCLUDE_DIRS})
 target_link_libraries(uniservice ${LUA_LIBRARIES})
+target_include_directories(uniservice PRIVATE ${LIBPQ_INCLUDE_DIRS})
+target_link_libraries(uniservice ${LIBPQ_LIBRARIES})
 
 file(GLOB MODULE_WSDBAGENT_SOURCES "modules/module/wsdbagent/src/*.cpp")
 

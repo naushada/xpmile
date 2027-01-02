@@ -236,16 +236,24 @@ jobs:
         run: docker run --rm xpmile-test:ci
 
       # Same job, so the required check covers these too.
-      - name: Run database tests against a throwaway MongoDB
+      - name: Run database tests against throwaway MongoDB and PostgreSQL
         run: |
           docker network create dbtest
           docker run -d --name test-mongo --network dbtest docker.io/library/mongo:7
+          docker run -d --name test-postgres --network dbtest \
+            -e POSTGRES_PASSWORD=throwaway docker.io/library/postgres:16
           for i in $(seq 30); do
             docker exec test-mongo mongosh --quiet --eval 1 >/dev/null 2>&1 && break
             sleep 2
           done
+          # -h: the start-up server listens on the socket only
+          for i in $(seq 30); do
+            docker exec test-postgres pg_isready -q -h 127.0.0.1 -U postgres && break
+            sleep 2
+          done
           docker run --rm --network dbtest \
             -e XPMILE_TEST_MONGO_URI=mongodb://test-mongo:27017/datastore_test \
+            -e XPMILE_TEST_SQL_URI=postgresql://postgres:throwaway@test-postgres/postgres \
             xpmile-test:ci timeout 300 ./offtarget-db
 
   wsdbagent:

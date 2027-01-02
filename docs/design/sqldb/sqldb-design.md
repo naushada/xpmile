@@ -488,13 +488,21 @@ uniservice --db-backend sql --schema-dir schema --sql-plan    # print, change no
 uniservice --db-backend sql --schema-dir schema --sql-apply   # apply in one transaction
 ```
 
-A `schema_version` table stores each table's `version`, a hash of the structural
-definition and the applied time.
+Both compare the schemas with **the database itself** (its catalog), not with a
+record of what was applied before. A change made by hand is therefore seen.
+Apply runs in one transaction under an advisory lock.
 
-- **Applied automatically:** new table, new nullable column, new index.
-- **Refused with a message:** drop, rename, type change, adding `NOT NULL` or
-  `UNIQUE` to existing data. These are written by hand.
-- A normal start only verifies. It stops if the database does not match.
+- **Applied automatically:** new table, new nullable column, new index. A unique
+  index only when all its columns are new.
+- **Refused with a message:** drop, rename (a column or table in no schema),
+  type change, adding or removing `NOT NULL`, adding `UNIQUE` to existing
+  columns, and a unique index that no schema asks for. These are written by
+  hand; where it can, the message gives the SQL. If anything is refused, nothing
+  is applied.
+- **Not compared:** column defaults, the condition of a partial index, primary
+  and foreign keys, and non-unique indexes added by hand.
+- A normal start on SQL will only verify, and stop if the database does not
+  match (phase 6).
 - Changing only `access` or `operations` needs no SQL, just a restart.
 
 ## 7. Translation

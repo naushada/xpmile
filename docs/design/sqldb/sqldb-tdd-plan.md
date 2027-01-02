@@ -15,7 +15,7 @@ As of 2027-01-02.
 | 2: move the callers | Mostly done | Request handlers, sessions, SSO and the identity provider read and write through `IDataStore`. `IMongodbClient` remains, and is kept until PostgreSQL is verified |
 | 3: Lua schema | In progress | Loader, schema files and report mode (up to pull request #123). Writes are not refused; `MongoStore` creates no indexes and purges nothing |
 | 4: access control | Not started | Needs the first answer under "Needed from you" |
-| 5: DDL | In progress | Tables and `CREATE` SQL from the schemas (`modules/module/sqldb/`). No change planning, `--sql-plan` or `--sql-apply` yet |
+| 5: DDL | Done, except one item | `--sql-plan` and `--sql-apply` work (`modules/module/sqldb/`). Stopping a start on a mismatch comes with `SqlStore` in phase 6 |
 | 6: `SqlStore` | Not started | |
 | 7 to 9: SSO, identity provider, finish | Not started | |
 

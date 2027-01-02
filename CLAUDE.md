@@ -130,7 +130,7 @@ cd /src/build && ctest --output-on-failure
 
 The suite spans every module with tests (http, webservice, email, mongodb, wsdbproxy, security, sso). The SSO phases alone added 127 tests — see `docs/design/sso/sso-tdd-plan.md`. Zero failures is the baseline.
 
-`offtarget-db` is a second binary with the `ds::IDataStore` behaviour tests; it needs a throwaway MongoDB in `XPMILE_TEST_MONGO_URI` (see `docs/local-development.md`). CI runs both in the same job.
+`offtarget-db` is a second binary with the `ds::IDataStore` behaviour tests; it needs a throwaway MongoDB in `XPMILE_TEST_MONGO_URI`, and the `--sql-apply` tests a throwaway PostgreSQL in `XPMILE_TEST_SQL_URI` (see `docs/local-development.md`). CI runs both in the same job.
 
 `test/e2e/run.sh` runs a built server against a real database and compares its answers over HTTP with `test/e2e/expected/` (see `test/e2e/README.md`). Not in CI.
 

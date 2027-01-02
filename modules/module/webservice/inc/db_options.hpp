@@ -18,6 +18,10 @@ struct DbOptionsInput {
   std::string tls_cert;       ///< --tls-cert
   std::string tls_key;        ///< --tls-key
   std::string tls_ca;         ///< --tls-ca
+  std::string backend;        ///< --db-backend: "mongo" (default) or "sql"
+  std::string sql_uri;        ///< --sql-uri
+  bool        sql_plan = false;  ///< --sql-plan
+  bool        sql_apply = false; ///< --sql-apply
 };
 
 struct DbOptions {

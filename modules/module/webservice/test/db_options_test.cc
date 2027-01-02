@@ -89,4 +89,50 @@ TEST(DbOptions, OtherUriSchemeFailsWithoutEchoingThePassword) {
   EXPECT_EQ(std::string::npos, error.find("s3cret"));
 }
 
+DbOptionsInput sql(const char *uri = "postgresql://u:s3cret@db/x") {
+  DbOptionsInput in;
+  in.backend = "sql";
+  in.sql_uri = uri;
+  in.sql_plan = true;
+  return in;
+}
+
+TEST(DbOptions, SqlPlanAndApplyNeedOnlyTheAddress) {
+  EXPECT_EQ("", resolve_db_options(sql()).error);
+  auto in = sql("postgres://db/x");
+  in.sql_plan = false;
+  in.sql_apply = true;
+  EXPECT_EQ("", resolve_db_options(in).error);
+}
+
+TEST(DbOptions, SqlOptionsThatCannotBeActedOnFail) {
+  const auto fails = [](const DbOptionsInput &in) {
+    const auto error = resolve_db_options(in).error;
+    EXPECT_EQ(std::string::npos, error.find("s3cret")) << error;
+    return !error.empty();
+  };
+  auto in = sql();
+  in.backend = "oracle";
+  EXPECT_TRUE(fails(in));
+  in = sql();
+  in.backend = "";       // mongo by default
+  EXPECT_TRUE(fails(in));
+  in = sql();
+  in.uri = "mongodb://db/x"; // one database, not both
+  EXPECT_TRUE(fails(in));
+  in = sql();
+  in.sql_apply = true;   // both
+  EXPECT_TRUE(fails(in));
+  in = sql();
+  in.sql_plan = false;   // the server cannot run on SQL yet
+  EXPECT_TRUE(fails(in));
+  in = sql("");
+  EXPECT_TRUE(fails(in));
+  in = sql("host=db password=s3cret");
+  EXPECT_TRUE(fails(in));
+  in = sql();
+  in.remote_db = true;
+  EXPECT_TRUE(fails(in));
+}
+
 } // namespace
