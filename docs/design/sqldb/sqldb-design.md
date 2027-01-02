@@ -1,7 +1,11 @@
 # Design: SQL database support with a Lua schema
 
-**Status:** Draft, for review. Nothing here is implemented. The account rules in
-section 4.1 are enforced today, but written by hand in C++ (pull request #102).
+**Status:** Partly implemented, as of 2027-01-02. `IDataStore`, `MongoStore`,
+`WsStore`, the Lua schema loader, the schema files and write checks in report
+mode exist. PostgreSQL does not: there is no `SqlStore`, DDL generator,
+`--db-backend` or access control from the schema. The account rules in section
+4.1 are enforced today, but written by hand in C++ (pull request #102). Progress
+by phase is in [`sqldb-tdd-plan.md`](sqldb-tdd-plan.md#status).
 
 ## 1. Goals and non-goals
 
@@ -32,7 +36,8 @@ the identity provider, files and counters.
 - Giving both a MongoDB URI and a SQL URI, or a URI that does not match
   `--db-backend`, is a startup error.
 - A component that does not support the selected backend refuses to start.
-- Changing backend is a one-off migration, which this design does not cover.
+- The backend is chosen when an installation is first set up and stays for its
+  life. Switching is not supported, and no migration between backends is planned.
 
 ### 1.2 Database location
 
@@ -662,6 +667,11 @@ storage interface with two implementations:
 
 - `SsoConfigService` for MongoDB (existing behaviour)
 - a JDBC version for PostgreSQL, selected by `xpmile.db.backend=sql`
+
+As of 2027-01-02 none of this exists: there is no storage interface or backend
+option, and the SSO, client and signing key views use MongoDB's `Document` type
+themselves. They need a type that belongs to neither database first. Until the
+console supports `sql`, it must refuse to start with that setting (section 1.1).
 
 Direct writes skip the server's schema checks, so the console has to apply the
 same ones, such as the allowed roles.

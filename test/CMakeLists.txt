@@ -16,6 +16,7 @@ include_directories(../modules/module/http/inc)
 include_directories(../modules/module/http/test)
 include_directories(../modules/module/mongodb/inc)
 include_directories(../modules/module/datastore/inc)
+include_directories(../modules/module/sqldb/inc)
 include_directories(../modules/module/email/inc)
 include_directories(../modules/module/email/test)
 include_directories(../modules/module/sso/inc)
@@ -134,7 +135,10 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/datastore/src/schema/schema_dir.cpp"
     "../modules/module/datastore/test/schema_test.cc"
     "../modules/module/datastore/src/validating_store.cpp"
-    "../modules/module/datastore/test/validating_store_test.cc")
+    "../modules/module/datastore/test/validating_store_test.cc"
+    "../modules/module/sqldb/src/sql_dialect.cpp"
+    "../modules/module/sqldb/src/ddl.cpp"
+    "../modules/module/sqldb/test/ddl_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that

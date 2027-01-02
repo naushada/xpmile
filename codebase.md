@@ -319,6 +319,14 @@ Tests: translation in `offtarget`; behaviour every store must have in `datastore
 
 ---
 
+## sqldb module — SQL backend (started)
+
+`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. **Only the tests use it:** there is no database connection, no `--sql-plan` or `--sql-apply`, and no `SqlStore` yet.
+
+Tests: `sqldb/test/ddl_test.cc`, in `offtarget`.
+
+---
+
 ## wsdbproxy module
 
 **Files:** `modules/module/wsdbproxy/inc/wsdbproxy.hpp`, `src/wsdbproxy.cpp`, `src/dbproto.cpp`, `src/wsframe.cpp`
