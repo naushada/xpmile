@@ -90,11 +90,12 @@ TEST_F(SqlApply, ARefusedChangeStopsAllOfThemUntilMadeByHand) {
 }
 
 TEST_F(SqlApply, AFailingStatementLeavesNothingBehind) {
+  const auto before = planned().statements;
   tables.back().indexes.push_back({"broken_idx", {"no_such_column"}, false, {}});
   const auto r = sqldb::apply_database(uri, tables, dialect);
   EXPECT_FALSE(r.ok());
   tables.back().indexes.pop_back();
-  EXPECT_EQ(planned().statements.size(), applied().statements.size());
+  EXPECT_EQ(planned().statements, before);
 }
 
 TEST(SqlConnect, ABadAddressDoesNotEchoThePassword) {
