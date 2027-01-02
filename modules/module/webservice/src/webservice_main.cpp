@@ -2,6 +2,7 @@
 
 #include "schema_dir.hpp"
 #include "postgres.hpp"
+#include "prepare.hpp"
 #include "sql_store.hpp"
 #include "db_options.hpp"
 #include "emailservice.hpp"
@@ -43,7 +44,7 @@ void print_usage(const char *prog) {
                       "                                   (default: /opt/xAPP/granada/schema)\n"
                       "  --db-backend   <mongo|sql>       Database kind          (default: mongo)\n"
                       "  --sql-uri                <uri>   postgresql:// address, with --db-backend sql\n"
-                      "                                   (sql is experimental, local only)\n"
+                      "                                   (experimental; in remote mode the agent takes it)\n"
                       "  --sql-plan                       Print the SQL the schemas need and exit\n"
                       "  --sql-apply                      Run that SQL and exit\n"
                       "  --migrate-passwords              Hash plain-text account passwords and exit\n"
@@ -51,56 +52,14 @@ void print_usage(const char *prog) {
              prog));
 }
 
-/// --sql-plan and --sql-apply: the SQL goes to stdout, everything else to stderr.
-int prepare_sql(const std::string &uri, const ds::Schemas &schemas, bool apply) {
-  const auto tables = sqldb::store_tables(schemas);
-  if (!tables.ok()) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), tables.error.c_str()));
-    return 1;
-  }
-  const sqldb::PostgresDialect dialect;
-  const auto result = apply ? sqldb::apply_database(uri, tables.value, dialect)
-                            : sqldb::plan_database(uri, tables.value, dialect);
-  if (!result.ok()) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), result.error.c_str()));
-    return 1;
-  }
-  const auto &plan = result.value;
-  for (const auto &statement : plan.statements)
-    std::cout << statement;
-  if (!plan.refused.empty()) {
-    std::cerr << "Refused; make these changes by hand, then run again"
-              << (apply ? ". Nothing was applied:\n" : ":\n");
-    for (const auto &line : plan.refused)
-      std::cerr << "  " << line;
-    return 2;
-  }
-  if (plan.statements.empty())
-    std::cerr << "The database matches the schemas.\n";
-  else if (apply)
-    std::cerr << "Applied " << plan.statements.size() << " statement(s).\n";
-  return 0;
-}
-
 /// Serves from PostgreSQL. It starts only if the tables match the schemas.
 int serve_sql(const std::string &uri, const ds::Schemas &schemas, const std::string &ip, int port,
               int workers) {
-  const auto tables = sqldb::store_tables(schemas);
-  if (!tables.ok()) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), tables.error.c_str()));
+  if (const auto problem = sqldb::start_problem(uri, schemas); !problem.empty()) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), problem.c_str()));
     return 1;
   }
   const sqldb::PostgresDialect dialect;
-  const auto plan = sqldb::plan_database(uri, tables.value, dialect);
-  if (!plan.ok()) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), plan.error.c_str()));
-    return 1;
-  }
-  if (!plan.value.statements.empty() || !plan.value.refused.empty()) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("the database does not match the schemas: see "
-                                  "--sql-plan, then --sql-apply\n")));
-    return 1;
-  }
   ACE_ERROR((LM_ERROR, ACE_TEXT("PostgreSQL support is experimental: not every "
                                 "feature works on it yet\n")));
   WebServer inst(ip, port, workers,
@@ -221,7 +180,7 @@ int main(int argc, char *argv[]) {
       return 1;
     }
     if (dbIn.sql_plan || dbIn.sql_apply)
-      return prepare_sql(dbIn.sql_uri, schemas.value, dbIn.sql_apply);
+      return sqldb::plan_command(dbIn.sql_uri, schemas.value, dbIn.sql_apply);
     SMTP::Account::instance().from_name(opt[idx(Arg::EMAIL_FROM_NAME)]);
     SMTP::Account::instance().from_email(opt[idx(Arg::EMAIL_FROM_ID)]);
     SMTP::Account::instance().from_password(opt[idx(Arg::EMAIL_FROM_PASSWORD)]);

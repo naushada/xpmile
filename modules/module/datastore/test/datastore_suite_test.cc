@@ -2,7 +2,9 @@
 // database; SqlStore will run the same tests.
 #include "mongo_store.hpp"
 #include "postgres.hpp"
+#include "schema_dir.hpp"
 #include "sql_store.hpp"
+#include "validating_store.hpp"
 #include "sso_config.hpp"
 #include "sso_provisioning.hpp"
 #include "sso_session.hpp"
@@ -340,4 +342,69 @@ TEST(SsoUpgrade, OldAccountsAndConfigAreStillRead) {
   EXPECT_TRUE(sso::parse_sso_config(ds::mongo_json(config.value), parsed, error))
       << error;
   EXPECT_EQ("https://app.test", parsed.public_base_url);
+}
+
+namespace {
+
+/// An agent from before documents had operations of their own.
+class OldAgent : public Loopback {
+public:
+  using Loopback::Loopback;
+  std::vector<std::uint8_t> dispatch(const std::vector<std::uint8_t> &bson) override {
+    dbproto::DbRequest req;
+    if (dbproto::parse_request(bson, req) &&
+        std::get<std::string>(ds::mongo_decode(req.doc).at("op")) == "add_document") {
+      dbproto::DbResponse rsp;
+      rsp.reqid = req.reqid;
+      rsp.ok = true;
+      rsp.data = ds::mongo_encode({{"status", static_cast<int>(Status::Invalid)},
+                                   {"error", "bad request"},
+                                   {"value", nullptr}});
+      return dbproto::build_response(rsp);
+    }
+    return Loopback::dispatch(bson);
+  }
+};
+
+} // namespace
+
+// Server -> schema check -> WsStore -> agent -> PostgreSQL.
+TEST(RemoteDocuments, ReachTheDocumentTableThroughTheAgent) {
+  const char *uri = std::getenv("XPMILE_TEST_SQL_URI");
+  if (!uri)
+    GTEST_SKIP() << "XPMILE_TEST_SQL_URI is not set";
+  const auto schemas = ds::load_schema_dir(XPMILE_SCHEMA_DIR);
+  ASSERT_TRUE(schemas.ok()) << schemas.error;
+  PGconn *db = PQconnectdb(uri);
+  PQclear(PQexec(db, "DROP SCHEMA IF EXISTS xpmile CASCADE; DROP SCHEMA IF EXISTS idp CASCADE"));
+  PQfinish(db);
+  const sqldb::PostgresDialect dialect;
+  const auto tables = sqldb::store_tables(schemas.value);
+  ASSERT_TRUE(sqldb::apply_database(uri, tables.value, dialect).ok());
+
+  sqldb::SqlStore sql(uri, schemas.value, dialect);
+  Loopback loopback(sql);
+  ds::WsStore remote(loopback);
+  ds::ValidatingStore store(remote, schemas.value, ds::ValidatingStore::Mode::Report,
+                            [](const std::string &) {});
+  ds::IDataStore &server = store;
+  const auto added = server.add_document("acme", {{"corporate", "acme"}, {"file", "f"}});
+  ASSERT_TRUE(added.ok()) << added.error;
+  const auto kept = server.find_many({"xpmile", "document"}, Filter{}.equals("corporate", "acme"));
+  ASSERT_TRUE(kept.ok()) << kept.error;
+  EXPECT_EQ(1u, kept.value.size());
+  const auto listed = server.find_documents("acme", Filter{}.equals("corporate", "acme"));
+  EXPECT_TRUE(listed.ok()) << listed.error;
+  EXPECT_TRUE(listed.value.empty()); // uploads are not listed
+}
+
+TEST(RemoteDocuments, AnOlderAgentStillStoresThem) {
+  ASSERT_NE(nullptr, client()) << "set XPMILE_TEST_MONGO_URI";
+  ds::MongoStore mongo(*client());
+  mongo.remove({"xpmile", "oldco_attachment"}, Filter::all());
+  OldAgent agent(mongo);
+  ds::WsStore remote(agent);
+  const auto added = remote.add_document("oldco", {{"file", "f"}});
+  ASSERT_TRUE(added.ok()) << added.error;
+  EXPECT_EQ(1u, mongo.find_many({"xpmile", "oldco_attachment"}, Filter::all()).value.size());
 }

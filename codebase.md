@@ -97,7 +97,7 @@ Parses command-line flags with `ACE_Get_Opt`, then:
 | `--email-from-name/id/password` | — | Outgoing email credentials |
 | `--db-location` | `local` | `local` or `remote` (through ws-db-agent) |
 | `--remote-db` | off | Same as `--db-location remote` |
-| `--db-backend` | `mongo` | `mongo` or `sql` (experimental, local only). On `sql` the server starts only if the tables match the schemas |
+| `--db-backend` | `mongo` | `mongo` or `sql` (experimental). On `sql` the server starts only if the tables match the schemas. In remote mode the server takes no database options: `wsdbagent` has them |
 | `--sql-uri` | | `postgresql://` address; `PGPASSWORD` keeps the password off the command line |
 | `--sql-plan` | off | Print the SQL that the schemas need, to stdout. Exit 2 if a change is refused |
 | `--sql-apply` | off | Run that SQL in one transaction, and print it |
@@ -390,6 +390,13 @@ struct TlsConfig {
 **Files:** `modules/module/wsdbagent/inc/wsdbagent.hpp`, `src/wsdbagent.cpp`, `src/wsdbagent_main.cpp`
 
 Standalone binary (`wsdbagent`) that runs **on the MongoDB machine** (typically behind NAT). Connects outbound to `uniservice /ws/db`, then forwards all DB operations to a local `MongodbClient`.
+
+With `--db-backend sql --sql-uri postgresql://…` (experimental) it serves from
+PostgreSQL instead, and starts only if the tables match the schemas in
+`--schema-dir` (default `/opt/wsdbagent/schema`, baked into its image).
+`--sql-plan` and `--sql-apply` work as on the server. Only the data store and
+signing operations are available there, so the server must be as new as the
+agent's first PostgreSQL release.
 
 **`WsDbAgent`** constructor:
 ```cpp

@@ -71,10 +71,13 @@ def start(database="shopdb"):
     env = dict(os.environ, XPMILE_API_KEY=API_KEY, IDP_ISSUER="https://idp.test")
     args = [BUILD + "/uniservice", "--server-port", str(PORT), "--server-worker", "2",
             "--schema-dir", "/src/modules/module/datastore/schema"]
-    if os.environ.get("E2E_BACKEND") == "postgres":
-        args += ["--db-backend", "sql", "--sql-uri", os.environ["E2E_SQL_URI"]]
-    elif mode == "local":
-        args += ["--mongo-db-uri", uri]
+    sql = os.environ.get("E2E_BACKEND") == "postgres"
+    database_args = ["--mongo-db-uri", uri, "--mongo-db-name", database]
+    if sql:
+        database_args = ["--db-backend", "sql", "--sql-uri", os.environ["E2E_SQL_URI"],
+                         "--schema-dir", "/src/modules/module/datastore/schema"]
+    if mode == "local":
+        args += database_args[:4] if sql else ["--mongo-db-uri", uri]
     else:
         c = _certificates()
         args += ["--remote-db", "--tls-cert", c + "/server.crt", "--tls-key", c + "/server.key",
@@ -92,7 +95,7 @@ def start(database="shopdb"):
             time.sleep(1)
             _spawn([BUILD + "/wsdbagent", "--server-host", "localhost", "--server-port", "9443",
                     "--tls-ca", c + "/ca.crt", "--tls-cert", c + "/client.crt", "--tls-key", c + "/client.key",
-                    "--mongo-db-uri", uri, "--mongo-db-name", database])
+                    ] + database_args)
         for _ in range(60):
             if call("GET", "/api/v1/account/account", key=True)[0] not in (None, 503):
                 return

@@ -115,6 +115,32 @@ Result<std::string> WsStore::insert_one(const Collection &c, const Document &d) 
   return out;
 }
 
+// An agent from before documents had operations of their own answers
+// "bad request"; it keeps them in MongoDB, where the defaults are right.
+Result<std::string> WsStore::add_document(const std::string &company,
+                                          const Document &d) {
+  Document r = request("add_document");
+  r.emplace("company", company);
+  r.emplace("doc", d);
+  Result<std::string> out;
+  call(r, out);
+  if (out.status == Status::Invalid && out.error == "bad request")
+    return IDataStore::add_document(company, d);
+  return out;
+}
+
+Result<std::vector<Document>> WsStore::find_documents(const std::string &company,
+                                                      const Filter &f) {
+  Document r = request("find_documents");
+  r.emplace("company", company);
+  r.emplace("filter", wire::encode(f));
+  Result<std::vector<Document>> out;
+  call(r, out);
+  if (out.status == Status::Invalid && out.error == "bad request")
+    return IDataStore::find_documents(company, f);
+  return out;
+}
+
 Result<std::size_t> WsStore::insert_many(const Collection &c,
                                          const std::vector<Document> &d) {
   Array docs;

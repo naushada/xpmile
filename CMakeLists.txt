@@ -87,7 +87,12 @@ add_executable(wsdbagent
     modules/module/wsdbproxy/src/wsframe.cpp
     modules/module/security/src/innertls.cpp
     ${MODULE_DATASTORE_SOURCES}
+    modules/module/datastore/src/schema/schema.cpp
+    modules/module/datastore/src/schema/schema_dir.cpp
+    ${MODULE_SQLDB_SOURCES}
 )
+target_include_directories(wsdbagent PRIVATE ${LUA_INCLUDE_DIRS} ${LIBPQ_INCLUDE_DIRS})
+target_link_libraries(wsdbagent ${LUA_LIBRARIES} ${LIBPQ_LIBRARIES})
 target_link_libraries(wsdbagent pthread)
 target_link_libraries(wsdbagent ACE)
 target_link_libraries(wsdbagent ACE_SSL)

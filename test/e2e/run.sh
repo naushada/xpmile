@@ -10,8 +10,8 @@ cd "$(dirname "$0")/../.."
 backend=${E2E_BACKEND:-mongodb}
 case $backend in
   mongodb) default_runs="accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote documents:local documents:remote idp:remote logs:local" ;;
-  # experimental: the server runs on it in local mode only
-  postgres) default_runs="accounts:local inventory:local shipments:local documents:local logs:local" ;;
+  # experimental
+  postgres) default_runs="accounts:local accounts:remote inventory:local inventory:remote shipments:local shipments:remote documents:local documents:remote idp:remote logs:local" ;;
   *) echo "no loader for backend '$backend'" >&2; exit 2 ;;
 esac
 sql_uri=postgresql://postgres:throwaway@db/postgres

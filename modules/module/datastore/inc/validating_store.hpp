@@ -61,6 +61,15 @@ public:
   Result<std::string> next_number(const std::string &prefix) override {
     return inner_.next_number(prefix);
   }
+  // The store behind decides where documents go.
+  Result<std::string> add_document(const std::string &company,
+                                   const Document &d) override {
+    return inner_.add_document(company, d);
+  }
+  Result<std::vector<Document>> find_documents(const std::string &company,
+                                               const Filter &f) override {
+    return inner_.find_documents(company, f);
+  }
   Result<std::string> put_file(const std::string &name, const std::string &content_type,
                                const std::vector<std::uint8_t> &data) override {
     return inner_.put_file(name, content_type, data);
