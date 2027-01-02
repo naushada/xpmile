@@ -11,8 +11,10 @@ E2E_RUNS=inventory:local test/e2e/run.sh   # one suite in one mode
 ```
 
 `E2E_BACKEND=postgres test/e2e/run.sh` runs the local-mode suites on PostgreSQL,
-against the same expected answers. It does not pass yet; the gaps are in
-`docs/design/sqldb/sqldb-tdd-plan.md`.
+against the same expected answers. A suite has its own
+`expected/<suite>.postgres.txt` only where PostgreSQL is meant to answer
+differently: it refuses a record with no shipment, and delete-by-list matches
+fields that no shipment has, which PostgreSQL rejects.
 
 Needs podman and the builder image (`./run.sh build-bootstrap`, or the published
 `docker.io/naushada/xpmile-cpp-builder:bootstrap`). Each run makes its own

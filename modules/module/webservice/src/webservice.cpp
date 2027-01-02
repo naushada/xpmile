@@ -256,6 +256,31 @@ bool usable_collection_name(const std::string &name) {
          name.find('\0') == std::string::npos;
 }
 
+// Where a shipment names its account and the sender's own reference.
+constexpr const char *kAccountNo = "shipment.senderInformation.accountNo";
+constexpr const char *kSenderRefNo = "shipment.senderInformation.referenceNo";
+
+/// A shipment's fields are text. Spreadsheet uploads send numbers in some of
+/// them, so those become text before they are stored. @p value is a shipment,
+/// part of one, or an update to one.
+void numbers_to_text(json &value) {
+  if (value.is_number()) {
+    value = value.dump();
+  } else if (value.is_structured()) {
+    for (auto &member : value)
+      numbers_to_text(member);
+  }
+}
+
+/// @p record is a whole record: only what is under "shipment" is converted.
+void shipment_text(json &record) {
+  if (!record.is_object())
+    return;
+  for (auto &[key, value] : record.items())
+    if (key == "shipment" || key.rfind("shipment.", 0) == 0)
+      numbers_to_text(value);
+}
+
 ds::Filter account_filter(const std::string &code) {
   return ds::Filter{}.equals("loginCredentials.accountCode", code);
 }
@@ -595,6 +620,8 @@ std::string MicroService::handle_shipment_POST(std::string &in,
       std::string awbno;
       try {
         auto doc = json::parse(content);
+        shipment_text(doc);
+        content = doc.dump();
         if (doc.contains("shipment")) {
           auto &shipment = doc["shipment"];
           if (shipment.value("isAutoGenerate", false)) {
@@ -649,6 +676,9 @@ std::string MicroService::handle_shipment_POST(std::string &in,
       auto awb_numbers = json::array();
       try {
         auto body = json::parse(content);
+        for (auto &item : body)
+          shipment_text(item);
+        content = body.dump();
         bool modified = false;
         for (auto &[key, doc] : body.items()) {
           if (!doc.contains("shipment")) continue;
@@ -1442,7 +1472,7 @@ std::string MicroService::handle_shipment_GET(std::string &in,
     ds::Filter filter;
     filter.one_of(field, csv_values(csv));
     if (!accountCode.empty())
-      filter.equals("accountCode", accountCode);
+      filter.equals(kAccountNo, accountCode);
     return filter;
   };
 
@@ -1451,11 +1481,11 @@ std::string MicroService::handle_shipment_GET(std::string &in,
                              "Invalid AWB Bill No.");
 
   if (!altRefNo.empty())
-    return fetch_and_respond(by_reference("altRefNo", altRefNo),
+    return fetch_and_respond(by_reference("shipment.altRefNo", altRefNo),
                              "Invalid ALT REF No.");
 
   if (!senderRefNo.empty())
-    return fetch_and_respond(by_reference("senderRefNo", senderRefNo),
+    return fetch_and_respond(by_reference(kSenderRefNo, senderRefNo),
                              "Invalid Sender REF No.");
 
   if (!fromDate.empty() && !toDate.empty()) {
@@ -1463,8 +1493,7 @@ std::string MicroService::handle_shipment_GET(std::string &in,
     filter.at_least("shipment.shipmentInformation.createdOn", fromDate)
         .at_most("shipment.shipmentInformation.createdOn", toDate);
     if (!accountCode.empty())
-      filter.one_of("shipment.senderInformation.accountNo",
-                    csv_values(accountCode));
+      filter.one_of(kAccountNo, csv_values(accountCode));
     if (!country.empty())
       filter.equals("shipment.receiverInformation.country", country);
     return fetch_and_respond(filter, "Invalid input for detailed report.");
@@ -1493,7 +1522,10 @@ std::string MicroService::handle_account_GET(std::string &in,
     const auto account = store.find_one(kAccounts, filter, fields);
     if (account.ok())
       return build_responseOK(ds::mongo_json(account.value));
-    if (account.status != ds::Status::NotFound)
+    // Invalid: the database cannot hold what was searched for, as with an old
+    // plain-text password on PostgreSQL.
+    if (account.status != ds::Status::NotFound &&
+        account.status != ds::Status::Invalid)
       return database_error();
     return build_responseERROR(err_body.dump(), http_err);
   };
@@ -1671,7 +1703,16 @@ std::string MicroService::handle_shipment_PUT(std::string &in,
   const auto accCode = http.get_element("accountCode");
   const auto isSingleShipment = http.get_element("isSingleShipment");
 
-  const auto body = document_from_json(content);
+  // Without isSingleShipment the body is one activity, all of it text.
+  std::string text = content;
+  if (json parsed = json::parse(content, nullptr, false); parsed.is_object()) {
+    if (!isSingleShipment.empty())
+      shipment_text(parsed);
+    else
+      numbers_to_text(parsed);
+    text = parsed.dump();
+  }
+  const auto body = document_from_json(text);
   if (!body) {
     json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
     return build_responseERROR(err.dump(), "400 Bad Request");
@@ -1693,7 +1734,7 @@ std::string MicroService::handle_shipment_PUT(std::string &in,
   filter.not_equal("shipment.shipmentInformation.activity.event",
                    "Proof of Delivery");
   if (!accCode.empty())
-    filter.equals("accountCode", accCode);
+    filter.equals(kAccountNo, accCode);
 
   ACE_DEBUG((LM_DEBUG,
              ACE_TEXT("%D [Worker:%t] %M %N:%l shipment update:%s\n"),

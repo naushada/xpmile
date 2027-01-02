@@ -26,9 +26,7 @@ def accounts():
         "xpmile.account": [
             account("admin", "Admin", "pw-a"),
             account("emp", "Employee", "pw-e"),
-            account("cust", "Customer", "pw-c", awbPrefix="CU",
-                    since={"$date": "1970-01-01T00:00:00Z"}, rate=2.5, count=3,
-                    tags=["a", "b"]),
+            account("cust", "Customer", "pw-c", awbPrefix="CU"),
             account("cust2", "Customer", "pw-d"),
             # its hash lives in the identity provider's database
             account("moved", "Customer"),
