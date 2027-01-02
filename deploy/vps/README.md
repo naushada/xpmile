@@ -23,6 +23,36 @@ the problem:
     sudo sh -c '. /opt/xpmile/.env; RESTIC_REPOSITORY="$BACKUP_URL" RESTIC_PASSWORD="$BACKUP_PASSWORD" restic --no-cache snapshots'
     sudo /opt/xpmile/restore.sh --remote <snapshot id>
 
+## Where the data is kept
+
+The VPS runs **MongoDB**. PostgreSQL (`./run.sh start sql`) is for trying out on
+your own machine; nothing on this server uses it.
+
+| What | Where | In the nightly backup |
+|------|-------|-----------------------|
+| Shipments, accounts and profile photos, inventory, documents, uploaded files, sessions, sign-in and identity-provider settings and keys | MongoDB, in the Docker volume `xpmile_mongo-data` | Yes |
+| Passwords, API key, backup address and password | `/opt/xpmile/.env` | **No** |
+| Local backups, kept 14 days | `/opt/xpmile/backups/` | |
+| Off-server backups, encrypted | the machine in `BACKUP_URL`, if set ([backup-server.md](backup-server.md)) | |
+| HTTPS certificates | the Caddy that serves the site (volume `xpmile_caddy-data` if this folder runs its own) | No; Caddy gets new ones |
+| Logs | `docker compose logs`; backups also log to `/var/log/xpmile-backup.log` | No |
+
+The app container holds no data, so updating or recreating it loses nothing.
+
+- **Keep a copy of `.env` somewhere else.** Without `BACKUP_PASSWORD` the
+  off-server backups cannot be read.
+- `docker compose down -v` and `docker volume rm xpmile_mongo-data` **delete the
+  database**. `docker compose down` without `-v` keeps it.
+- `restore.sh` restores the `xpmile` and `idp` databases.
+
+To see where the volume is on this server, and its size:
+
+    sudo docker volume inspect -f '{{.Mountpoint}}' xpmile_mongo-data
+    sudo docker system df -v | grep xpmile
+
+Do not copy or edit the files there while MongoDB runs; use `backup.sh` and
+`restore.sh`.
+
 ## Database on a Unix socket
 
 Set `DB_SOCKET=1` in `.env` and run `sudo /opt/xpmile/start.sh`. The database

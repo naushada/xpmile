@@ -655,6 +655,9 @@ A stub — empty `.hpp`/`.cpp` pair compiled into `uniservice` but containing no
 
 ## Infrastructure
 
+Where the VPS deployment keeps its data, and what its backups cover:
+`deploy/vps/README.md`.
+
 ### Docker — shared toolchain image (`docker/Dockerfile.bootstrap`)
 
 Single-stage `ubuntu:focal` image that pre-builds the entire C++ toolchain (ACE/TAO 7.0.0 with SSL, mongo-c-driver 1.19.1, mongo-cxx-driver v3.6, googletest) under `/usr/local`. Every downstream Dockerfile starts with:
