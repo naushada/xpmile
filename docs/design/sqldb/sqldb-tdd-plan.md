@@ -1,8 +1,28 @@
 # TDD plan: neutral data layer and PostgreSQL backend
 
-**Status:** Draft, for review. Nothing here is implemented.
+**Status:** Phases 0 to 3 are partly or fully implemented; see [Status](#status).
 
 Test-first plan for [`sqldb-design.md`](sqldb-design.md).
+
+## Status
+
+As of 2027-01-02.
+
+| Phase | State | What is left |
+|---|---|---|
+| 0: database location, Unix socket | Partly done | `--db-location` works. No Unix socket, `xpmiledb` group or non-root server and console; `docker-compose.yml` still publishes port 27017 |
+| 1: `IDataStore`, `MongoStore` | Done | |
+| 2: move the callers | Mostly done | Request handlers, sessions, SSO and the identity provider read and write through `IDataStore`. `IMongodbClient` remains, and is kept until PostgreSQL is verified |
+| 3: Lua schema | In progress | Loader, schema files and report mode (up to pull request #123). Writes are not refused; `MongoStore` creates no indexes and purges nothing |
+| 4: access control | Not started | Needs the first answer under "Needed from you" |
+| 5: DDL | In progress | Tables and `CREATE` SQL from the schemas (`modules/module/sqldb/`). No change planning, `--sql-plan` or `--sql-apply` yet |
+| 6: `SqlStore` | Not started | |
+| 7 to 9: SSO, identity provider, finish | Not started | |
+
+**Order from here:** phase 5, then 6, then 4. The phases keep their numbers.
+Access control wraps either backend, so it can be added after `SqlStore`; until
+then the role checks written in C++ stay in place. MongoDB stays in report mode:
+enforcing the schema there is not a condition for the SQL work.
 
 ## Ground rules
 
