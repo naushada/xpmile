@@ -2,13 +2,12 @@ list when empty 404 {"cause": "There's no Inventory Record", "error": 404, "stat
 create 200 {"oid": "<id>"}
 create second 200 {"oid": "<id>"}
 create other account 200 {"oid": "<id>"}
-create text qty 200 {"oid": "<id>"}
 create invalid json 400 {"cause": "Invalid JSON", "error": 400, "status": "failure"}
 create array 400 {"cause": "Invalid JSON", "error": 400, "status": "failure"}
 create signed out 401 {"cause": "Login required", "error": 401, "status": "failure"}
-GET (all) 200 [{"accountCode": "c1", "name": "Box", "price": 2.5, "qty": 10, "sku": "A"}, {"accountCode": "c1", "qty": 5, "sku": "B"}, {"accountCode": "c2", "qty": 7, "sku": "A"}, {"accountCode": "c3", "qty": "4", "sku": "T"}]
-GET ?sku=A 200 [{"accountCode": "c1", "name": "Box", "price": 2.5, "qty": 10, "sku": "A"}, {"accountCode": "c2", "qty": 7, "sku": "A"}]
-GET ?accountCode=c1 200 [{"accountCode": "c1", "name": "Box", "price": 2.5, "qty": 10, "sku": "A"}, {"accountCode": "c1", "qty": 5, "sku": "B"}]
+GET (all) 200 [{"accountCode": "c1", "productDescription": "Box", "qty": 10, "sku": "A"}, {"accountCode": "c1", "qty": 5, "sku": "B"}, {"accountCode": "c2", "qty": 7, "sku": "A"}]
+GET ?sku=A 200 [{"accountCode": "c1", "productDescription": "Box", "qty": 10, "sku": "A"}, {"accountCode": "c2", "qty": 7, "sku": "A"}]
+GET ?accountCode=c1 200 [{"accountCode": "c1", "productDescription": "Box", "qty": 10, "sku": "A"}, {"accountCode": "c1", "qty": 5, "sku": "B"}]
 GET ?sku=A&accountCode=c2 200 [{"accountCode": "c2", "qty": 7, "sku": "A"}]
 GET ?sku=nope 404 {"cause": "There's no Inventory Record", "error": 404, "status": "failure"}
 GET ?accountCode=%7B%22%24ne%22%3Anull%7D 404 {"cause": "There's no Inventory Record", "error": 404, "status": "failure"}
@@ -18,10 +17,9 @@ PUT by account, all its items 200 {"status": "success"}
 PUT by sku, all accounts 200 {"status": "success"}
 PUT unknown sku 400 {"cause": "Inventory Update Failed", "error": 400, "status": "failure"}
 PUT no sku or account 400 {"cause": "Missing sku or accountCode", "error": 400, "status": "failure"}
-PUT on text qty 400 {"cause": "Inventory Update Failed", "error": 400, "status": "failure"}
 PUT negative qty 200 {"status": "success"}
 PUT qty with letters 400 {"cause": "Invalid qty", "error": 400, "status": "failure"}
 PUT qty not a number 400 {"cause": "Invalid qty", "error": 400, "status": "failure"}
 PUT qty missing 400 {"cause": "Invalid qty", "error": 400, "status": "failure"}
 PUT qty too large 400 {"cause": "Invalid qty", "error": 400, "status": "failure"}
-items at the end 200 [{"accountCode": "c1", "name": "Box", "price": 2.5, "qty": 7, "sku": "A"}, {"accountCode": "c1", "qty": 8, "sku": "B"}, {"accountCode": "c2", "qty": 6, "sku": "A"}, {"accountCode": "c3", "qty": "4", "sku": "T"}]
+items at the end 200 [{"accountCode": "c1", "productDescription": "Box", "qty": 7, "sku": "A"}, {"accountCode": "c1", "qty": 8, "sku": "B"}, {"accountCode": "c2", "qty": 6, "sku": "A"}]

@@ -23,7 +23,7 @@ return {
       altRefNo       = { type = "string", index = true },
       senderInformation = { type = "object", fields = {
         accountNo = { type = "string", index = true },
-        referenceNo    = { type = "string" },
+        referenceNo    = { type = "string", index = true },
         companyName    = { type = "string" },
         phoneNumber    = { type = "string" },
         receivingTaxId = { type = "string" },

@@ -160,7 +160,7 @@ export class HttpsvcService {
    * @returns 
    */
   getShipmentsByAltRefNo(altRefNo: Array<string>, accountCode?: string): Observable<Shipment[]> {
-    let param = `awbNo=${altRefNo}`;
+    let param = `altRefNo=${altRefNo}`;
 
     if(accountCode != undefined) {
       param += `&accountCode=${accountCode}`

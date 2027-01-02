@@ -90,10 +90,14 @@ for run in ${E2E_RUNS:-$default_runs}; do
     continue
   fi
 
+  # a backend has its own file only where it is meant to answer differently
+  expected=test/e2e/expected/$suite.txt
+  [ ! -f "test/e2e/expected/$suite.$backend.txt" ] || expected=test/e2e/expected/$suite.$backend.txt
+
   if [ -n "$update" ] && { [ "$mode" = local ] || [ "$suite" = idp ]; }; then
-    cp "$answers" "test/e2e/expected/$suite.txt"
+    cp "$answers" "$expected"
   fi
-  if diff -u "test/e2e/expected/$suite.txt" "$answers"; then
+  if diff -u "$expected" "$answers"; then
     echo "ok      $suite ($mode)"
   else
     echo "FAILED  $suite ($mode)"

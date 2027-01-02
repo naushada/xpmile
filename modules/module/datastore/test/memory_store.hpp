@@ -96,7 +96,11 @@ public:
       if (matches(d, f)) out.push_back(d);
     return {Status::Ok, out, {}};
   }
-  Result<std::size_t> insert_many(const Collection &, const std::vector<Document> &) override { return {Status::Invalid, 0, "unused"}; }
+  Result<std::size_t> insert_many(const Collection &c, const std::vector<Document> &all) override {
+    for (const auto &d : all)
+      if (const auto one = insert_one(c, d); !one.ok()) return {one.status, 0, one.error};
+    return {Status::Ok, all.size(), {}};
+  }
   Result<bool> claim_once(const Collection &c, const std::string &id,
                           const std::string &field = "consumed") override {
     if (down) return {Status::Unavailable, false, "down"};
@@ -140,6 +144,10 @@ private:
                         const std::vector<Filter::Condition> &conditions) {
     for (const auto &c : conditions) {
       const Value *v = at_path(d, c.field);
+      if (c.op == Filter::Op::NotEqual) {  // a missing field differs too
+        if (v && *v == c.values.at(0)) return false;
+        continue;
+      }
       if (!v) return false;
       if (c.op == Filter::Op::OneOf) {
         if (std::none_of(c.values.begin(), c.values.end(),
