@@ -13,6 +13,7 @@
 #include "ace/SSL/SSL_SOCK_Connector.h"
 #include "ace/SSL/SSL_SOCK_Stream.h"
 
+#include "datastore.hpp"
 #include "dbproto.hpp"
 #include "innertls.hpp"
 #include "mongodbc.hpp"
@@ -49,6 +50,10 @@ public:
             std::string tls_ca = {}, std::string tls_cert = {}, std::string tls_key = {},
             std::string tls_hostname = {});
   ~WsDbAgent();
+
+  /// Serve from this store (PostgreSQL) instead of the MongoDB at db_uri,
+  /// which is then left empty.
+  void use_store(std::unique_ptr<ds::IDataStore> store);
 
   /**
    * @brief Connect, run, and automatically reconnect until stop() is called.
@@ -96,7 +101,8 @@ private:
   std::unique_ptr<WebSocketTransport> m_transport;
   std::unique_ptr<InnerTlsClient>     m_innerTls;
 
-  std::unique_ptr<MongodbClient> m_db;
+  std::unique_ptr<MongodbClient> m_db;   ///< null on PostgreSQL
+  std::unique_ptr<ds::IDataStore> m_store;
 };
 
 #endif // WSDBAGENT_HPP

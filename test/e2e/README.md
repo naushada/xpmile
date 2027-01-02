@@ -10,7 +10,7 @@ test/e2e/run.sh --update                   # record new answers; review the diff
 E2E_RUNS=inventory:local test/e2e/run.sh   # one suite in one mode
 ```
 
-`E2E_BACKEND=postgres test/e2e/run.sh` runs the local-mode suites on PostgreSQL,
+`E2E_BACKEND=postgres test/e2e/run.sh` runs the suites on PostgreSQL, local and remote,
 against the same expected answers. A suite has its own
 `expected/<suite>.postgres.txt` only where PostgreSQL is meant to answer
 differently: it refuses a record with no shipment, and delete-by-list matches

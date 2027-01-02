@@ -70,6 +70,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsasl2-2 \
     zlib1g \
     libicu66 \
+    liblua5.3-0 \
+    libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
 # ACE/TAO shared libraries
@@ -86,6 +88,8 @@ RUN ldconfig
 
 RUN mkdir -p /opt/wsdbagent
 COPY --from=cpp-builder /src/build/wsdbagent /opt/wsdbagent/wsdbagent
+# Read with --db-backend sql.
+COPY modules/module/datastore/schema /opt/wsdbagent/schema
 
 # Bake the matching cert family from this workflow run's uniservice.
 # Operator-side `./run-agent.sh refresh-certs` and `install-agent.sh`

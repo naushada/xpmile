@@ -122,6 +122,11 @@ Document run(IDataStore &store, const Document &r) {
     return reply(store.claim_once(collection(r), str(r, "id"), str(r, "field")));
   if (op == "next_number")
     return reply(store.next_number(str(r, "prefix")));
+  if (op == "add_document")
+    return reply(store.add_document(str(r, "company"), doc(r.at("doc"))));
+  if (op == "find_documents")
+    return reply(store.find_documents(str(r, "company"),
+                                      decode_filter(doc(r.at("filter")))));
   if (op == "put_file")
     return reply(store.put_file(str(r, "name"), str(r, "type"),
                                 std::get<Bytes>(r.at("data")).data));

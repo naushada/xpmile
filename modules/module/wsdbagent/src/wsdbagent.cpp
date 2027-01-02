@@ -75,8 +75,15 @@ WsDbAgent::WsDbAgent(std::string host, std::uint16_t port, bool use_ssl,
 {
   ACE_UNUSED_ARG(db_pool);
   m_db_name = db_name;
+  if (db_uri.empty())
+    return; // use_store() follows
   m_db = std::make_unique<MongodbClient>(db_uri);
   if (!db_name.empty()) m_db->set_database(db_name);
+  m_store = std::make_unique<ds::MongoStore>(*m_db);
+}
+
+void WsDbAgent::use_store(std::unique_ptr<ds::IDataStore> store) {
+  m_store = std::move(store);
 }
 
 WsDbAgent::~WsDbAgent() { stop(); }
@@ -349,6 +356,12 @@ std::vector<std::uint8_t> WsDbAgent::dispatch(const dbproto::DbRequest &req)
   rsp.ok    = false;
 
   try {
+    // The older operations are MongoDB's own. A server that uses only the
+    // data store sends none of them.
+    if (!m_db && req.op != DbOp::STORE && req.op != DbOp::SIGN_JWT) {
+      rsp.errmsg = "not available on PostgreSQL: update the server";
+      return dbproto::build_response(rsp);
+    }
     switch (req.op) {
 
     // Per-request db routing — when the cloud caller sets req.db,
@@ -450,14 +463,12 @@ std::vector<std::uint8_t> WsDbAgent::dispatch(const dbproto::DbRequest &req)
       // In-house IdP signing op (design §2). Reads
       // idp.idp_signing_keys, signs with RS256, returns the signature
       // bytes in rsp.data and the resolved kid in rsp.sval.
-      ds::MongoStore store(*m_db);
-      agent::sign_jwt_on_prem(store, req, rsp);
+      agent::sign_jwt_on_prem(*m_store, req, rsp);
       break;
     }
 
     case DbOp::STORE: {
-      ds::MongoStore store(*m_db);
-      rsp.data = ds::wire::serve(store, req.doc);
+      rsp.data = ds::wire::serve(*m_store, req.doc);
       rsp.ok   = true; // the outcome is inside the reply
       break;
     }

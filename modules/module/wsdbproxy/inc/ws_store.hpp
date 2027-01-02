@@ -24,6 +24,10 @@ public:
   Result<bool> claim_once(const Collection &c, const std::string &id,
                           const std::string &field = "consumed") override;
   Result<std::string> next_number(const std::string &prefix) override;
+  Result<std::string> add_document(const std::string &company,
+                                   const Document &d) override;
+  Result<std::vector<Document>> find_documents(const std::string &company,
+                                               const Filter &f) override;
   Result<std::string> put_file(const std::string &name,
                                const std::string &content_type,
                                const std::vector<std::uint8_t> &data) override;

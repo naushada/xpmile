@@ -1,5 +1,9 @@
 #include "wsdbagent.hpp"
 
+#include "prepare.hpp"
+#include "schema_dir.hpp"
+#include "sql_store.hpp"
+
 #include "ace/Get_Opt.h"
 #include "ace/Log_Msg.h"
 #include "ace/OS_NS_stdlib.h"
@@ -20,6 +24,12 @@ void print_usage(const char *prog)
                       "  --mongo-db-uri <uri>    MongoDB connection URI\n"
                       "  --mongo-db-connection-pool <n>  Pool size (default: 10)\n"
                       "  --mongo-db-name <name>  Database name\n"
+                      "  --db-backend   <name>   mongo (default) or sql, which is experimental\n"
+                      "  --sql-uri      <uri>    postgresql:// address, with --db-backend sql\n"
+                      "  --schema-dir   <path>   Lua schema files\n"
+                      "                          (default: /opt/wsdbagent/schema)\n"
+                      "  --sql-plan              Print the SQL the schemas need and exit\n"
+                      "  --sql-apply             Apply it and exit\n"
                       "  --backoff      <secs>   Reconnect wait in seconds (default: 5)\n"
                       "  --help                  Show this help\n"),
              prog));
@@ -43,6 +53,10 @@ int main(int argc, char *argv[])
   std::string tls_cert;
   std::string tls_key;
   std::string tls_hostname;
+  std::string backend = "mongo";
+  std::string sql_uri;
+  std::string schema_dir = "/opt/wsdbagent/schema";
+  bool sql_plan = false, sql_apply = false;
 
   ACE_Get_Opt args(argc, argv, ACE_TEXT("H:p:U:C:D:b:A:E:K:N:nh"), 1);
   args.long_option(ACE_TEXT("server-host"),              'H', ACE_Get_Opt::ARG_REQUIRED);
@@ -57,6 +71,11 @@ int main(int argc, char *argv[])
   args.long_option(ACE_TEXT("tls-hostname"),             'N', ACE_Get_Opt::ARG_REQUIRED);
   args.long_option(ACE_TEXT("no-ssl"),                   'n', ACE_Get_Opt::NO_ARG);
   args.long_option(ACE_TEXT("help"),                     'h', ACE_Get_Opt::NO_ARG);
+  args.long_option(ACE_TEXT("db-backend"),               'B', ACE_Get_Opt::ARG_REQUIRED);
+  args.long_option(ACE_TEXT("sql-uri"),                  'Q', ACE_Get_Opt::ARG_REQUIRED);
+  args.long_option(ACE_TEXT("schema-dir"),               'S', ACE_Get_Opt::ARG_REQUIRED);
+  args.long_option(ACE_TEXT("sql-plan"),                 'P', ACE_Get_Opt::NO_ARG);
+  args.long_option(ACE_TEXT("sql-apply"),                'Y', ACE_Get_Opt::NO_ARG);
 
   int c;
   while ((c = args()) != EOF) {
@@ -71,6 +90,11 @@ int main(int argc, char *argv[])
     case 'E': tls_cert    = args.opt_arg(); break;
     case 'K': tls_key     = args.opt_arg(); break;
     case 'N': tls_hostname = args.opt_arg(); break;
+    case 'B': backend      = args.opt_arg(); break;
+    case 'Q': sql_uri      = args.opt_arg(); break;
+    case 'S': schema_dir   = args.opt_arg(); break;
+    case 'P': sql_plan     = true; break;
+    case 'Y': sql_apply    = true; break;
     case 'n':
       ACE_ERROR((LM_ERROR, ACE_TEXT("--no-ssl is no longer supported. "
                                     "SSL/TLS is mandatory.\n")));
@@ -81,17 +105,47 @@ int main(int argc, char *argv[])
     }
   }
 
+  const bool sql = backend == "sql";
+  if (!sql && backend != "mongo") {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("--db-backend must be mongo or sql\n")));
+    return -1;
+  }
+  // One database: nothing meant for the other one may be given.
+  if (sql && (sql_uri.empty() || !db_uri.empty() || !db_name.empty())) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("--db-backend sql takes --sql-uri and no --mongo-db-* address\n")));
+    return -1;
+  }
+  if (!sql && (!sql_uri.empty() || sql_plan || sql_apply)) {
+    ACE_ERROR((LM_ERROR, ACE_TEXT("the --sql-* options need --db-backend sql\n")));
+    return -1;
+  }
+  ds::Schemas schemas;
+  if (sql) {
+    auto loaded = ds::load_schema_dir(schema_dir);
+    if (!loaded.ok()) {
+      ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), loaded.error.c_str()));
+      return -1;
+    }
+    schemas = std::move(loaded.value);
+    if (sql_plan || sql_apply)
+      return sqldb::plan_command(sql_uri, schemas, sql_apply);
+    if (const auto problem = sqldb::start_problem(sql_uri, schemas); !problem.empty()) {
+      ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), problem.c_str()));
+      return -1;
+    }
+  }
+
   if (server_host.empty()) {
     ACE_ERROR((LM_ERROR, ACE_TEXT("--server-host is required\n")));
     print_usage(argv[0]);
     return -1;
   }
-  if (db_uri.empty()) {
+  if (!sql && db_uri.empty()) {
     ACE_ERROR((LM_ERROR, ACE_TEXT("--mongo-db-uri is required\n")));
     print_usage(argv[0]);
     return -1;
   }
-  if (db_name.empty()) {
+  if (!sql && db_name.empty()) {
     ACE_ERROR((LM_ERROR, ACE_TEXT("--mongo-db-name is required\n")));
     print_usage(argv[0]);
     return -1;
@@ -109,6 +163,9 @@ int main(int argc, char *argv[])
                   db_uri, db_pool, db_name,
                   tls_ca, tls_cert, tls_key,
                   tls_hostname);
+  const sqldb::PostgresDialect dialect;
+  if (sql)
+    agent.use_store(std::make_unique<sqldb::SqlStore>(sql_uri, schemas, dialect));
   agent.run(backoff);
   return 0;
 }

@@ -85,8 +85,9 @@ first, or set `HOST_PORT`. Each start sets a new API key unless
 At each start the tables are brought up to the schemas. A change that would lose
 data is refused and the server does not start; the log says which.
 
-Not available on PostgreSQL yet: remote mode (`wsdbagent`). Single sign-on and
-the identity provider are untested on it.
+This stack runs the server in local mode. `wsdbagent` can also run on
+PostgreSQL (`--db-backend sql`). Single sign-on with an outside provider is
+untested on it.
 
 ## 4. Verify against the running app
 

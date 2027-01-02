@@ -15,11 +15,12 @@ As of 2027-01-02.
 | 2: move the callers | Mostly done | Request handlers, sessions, SSO and the identity provider read and write through `IDataStore`. `IMongodbClient` remains, and is kept until PostgreSQL is verified |
 | 3: Lua schema | In progress | Loader, schema files and report mode (up to pull request #123). Writes are not refused; `MongoStore` creates no indexes and purges nothing |
 | 4: access control | Not started | Needs the first answer under "Needed from you" |
-| 5: DDL | Done, except one item | `--sql-plan` and `--sql-apply` work (`modules/module/sqldb/`). Stopping a start on a mismatch comes with `SqlStore` in phase 6 |
-| 6: `SqlStore` | In progress | The server runs on it (experimental, local only) and refuses to start if the tables differ. `wsdbagent` cannot run it. See the gaps below |
+| 5: DDL | Done | `--sql-plan` and `--sql-apply` (`modules/module/sqldb/`); a start on a mismatch stops |
+| 6: `SqlStore` | Done | The server and `wsdbagent` run on it, experimental. No operator compose file for an agent on PostgreSQL yet. See below |
 | 7 to 9: SSO, identity provider, finish | Not started | |
 
-**On PostgreSQL** the five local-mode end-to-end suites pass. Still open:
+**On PostgreSQL** every end-to-end suite passes, local and remote, the identity
+provider included. Still open:
 
 - `DELETE /api/v1/shipment/awblist` filters on `shipmentNo` and `createdOn` at
   the top of a record, which no shipment has: MongoDB deletes nothing and answers
