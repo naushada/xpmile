@@ -27,6 +27,7 @@ Use `run.sh` for common operations (wraps `podman-compose`):
 ./run.sh logs db            # MongoDB logs only
 ./run.sh status             # show container status
 ./run.sh clean              # stop + delete MongoDB data volume
+./run.sh start sql          # PostgreSQL instead (experimental); also stop|logs|clean sql
 ```
 
 `build` and `build-ui` auto-invoke `build-bootstrap` when `localhost/xpmile-cpp-builder:bootstrap` is missing — no manual two-step required after a `podman prune`.
