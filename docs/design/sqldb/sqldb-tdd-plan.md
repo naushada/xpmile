@@ -16,13 +16,16 @@ As of 2027-01-02.
 | 3: Lua schema | In progress | Loader, schema files and report mode (up to pull request #123). Writes are not refused; `MongoStore` creates no indexes and purges nothing |
 | 4: access control | Not started | Needs the first answer under "Needed from you" |
 | 5: DDL | Done, except one item | `--sql-plan` and `--sql-apply` work (`modules/module/sqldb/`). Stopping a start on a mismatch comes with `SqlStore` in phase 6 |
-| 6: `SqlStore` | Not started | |
+| 6: `SqlStore` | In progress | `SqlStore` passes the shared store tests. The server does not use it yet: no startup selection or schema check, and `wsdbagent` cannot run it |
 | 7 to 9: SSO, identity provider, finish | Not started | |
 
 **Order from here:** phase 5, then 6, then 4. The phases keep their numbers.
 Access control wraps either backend, so it can be added after `SqlStore`; until
 then the role checks written in C++ stay in place. MongoDB stays in report mode:
 enforcing the schema there is not a condition for the SQL work.
+
+**Migrating the live installation** (design, section 1.4) follows phase 9 and
+needs its own plan.
 
 ## Ground rules
 

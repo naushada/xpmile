@@ -140,7 +140,9 @@ file(GLOB SOURCES "*.cc"
     "../modules/module/sqldb/src/sql_dialect.cpp"
     "../modules/module/sqldb/src/ddl.cpp"
     "../modules/module/sqldb/test/ddl_test.cc"
-    "../modules/module/sqldb/test/plan_test.cc")
+    "../modules/module/sqldb/test/plan_test.cc"
+    "../modules/module/sqldb/src/sql_query.cpp"
+    "../modules/module/sqldb/test/sql_query_test.cc")
 
 # ── In-house IdP test RSA keypair fixture ─────────────────────────────────────
 # Generated once at CMake build time (no key material in git). Tests that
@@ -213,7 +215,10 @@ add_executable(offtarget-db
     ../modules/module/sqldb/src/sql_dialect.cpp
     ../modules/module/sqldb/src/ddl.cpp
     ../modules/module/sqldb/src/postgres.cpp
-    ../modules/module/sqldb/test/postgres_test.cc)
+    ../modules/module/sqldb/src/sql_query.cpp
+    ../modules/module/sqldb/src/sql_store.cpp
+    ../modules/module/sqldb/test/postgres_test.cc
+    ../modules/module/sqldb/test/sql_store_test.cc)
 target_include_directories(offtarget-db PRIVATE ${LUA_INCLUDE_DIRS} ${LIBPQ_INCLUDE_DIRS})
 target_compile_definitions(offtarget-db PRIVATE
     XPMILE_SCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../modules/module/datastore/schema")

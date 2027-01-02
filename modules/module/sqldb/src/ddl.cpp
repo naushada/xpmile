@@ -298,6 +298,27 @@ ds::Result<std::vector<Table>> tables_of(const ds::Schemas &schemas) {
   }
 }
 
+ds::Result<std::vector<Table>> store_tables(const ds::Schemas &schemas) {
+  auto out = tables_of(schemas);
+  if (!out.ok())
+    return out;
+  for (const auto &table : out.value)
+    if (table.ns == "xpmile" && table.name == "files")
+      return {ds::Status::Invalid, {}, "the table name xpmile.files is taken by stored files"};
+  Table files;
+  files.ns          = "xpmile";
+  files.name        = "files";
+  files.columns     = {{"_id", ds::Type::String, true, {}},
+                       {"name", ds::Type::String, true, {}},
+                       {"content_type", ds::Type::String, false, {}},
+                       {"data", ds::Type::Bytes, true, {}},
+                       {"uploaded", ds::Type::Timestamp, true, {}}};
+  files.primary_key = {"_id"};
+  files.indexes     = {{"files_name_idx", {"name"}, false, {}}};
+  out.value.push_back(std::move(files));
+  return out;
+}
+
 std::string create_sql(const std::vector<Table> &tables, const ISqlDialect &dialect) {
   std::set<std::string> namespaces;
   for (const auto &table : tables)

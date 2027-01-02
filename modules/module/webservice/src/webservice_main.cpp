@@ -51,7 +51,7 @@ void print_usage(const char *prog) {
 
 /// --sql-plan and --sql-apply: the SQL goes to stdout, everything else to stderr.
 int prepare_sql(const std::string &uri, const ds::Schemas &schemas, bool apply) {
-  const auto tables = sqldb::tables_of(schemas);
+  const auto tables = sqldb::store_tables(schemas);
   if (!tables.ok()) {
     ACE_ERROR((LM_ERROR, ACE_TEXT("%s\n"), tables.error.c_str()));
     return 1;
