@@ -163,6 +163,23 @@ TEST_F(SqlStoreShipped, AChangeIsAllOrNothing) {
   EXPECT_EQ(1u, info.count("activity"));
 }
 
+TEST_F(SqlStoreShipped, DocumentsOfEveryCompanyShareOneTable) {
+  const Document sent{{"corporate", "acme"}, {"userId", "u1"}, {"file", "f1"},
+                      {"data", "x"}, {"pages", 2}};
+  ASSERT_TRUE(store->add_document("acme", sent).ok());
+  ASSERT_TRUE(store->add_document("other", {{"corporate", "other"}}).ok());
+  ASSERT_TRUE(store->insert_one({"xpmile", "document"},
+                                {{"corporate", "acme"}, {"file", "kept"},
+                                 {"content", Value(Document{{"pages", 2}})}}).ok());
+  const auto found = store->find_documents("acme", Filter{}.equals("corporate", "acme"));
+  ASSERT_TRUE(found.ok()) << found.error;
+  ASSERT_EQ(1u, found.value.size());
+  // the migrated one only: what was uploaded is not listed
+  EXPECT_TRUE(found.value[0] ==
+              (Document{{"corporate", "acme"}, {"file", "kept"}, {"pages", 2}}));
+  EXPECT_EQ(Status::Invalid, store->add_document("acme", {{"$where", "1"}}).status);
+}
+
 TEST_F(SqlStoreShipped, TheNewestFileOfANameWins) {
   ASSERT_TRUE(store->put_file("a.txt", "text/plain", {1}).ok());
   ASSERT_TRUE(store->put_file("a.txt", "text/plain", {2}).ok());

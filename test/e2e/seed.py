@@ -107,13 +107,12 @@ def postgres(records):
     schema_columns = json.load(sys.stdin)
     for name, rows in records.items():
         space, collection = name.split(".")
+        if name not in schema_columns:  # a company's documents
+            collection, name = "document", space + ".document"
         for number, record in enumerate(rows):
             row = dict(columns(record))
             row.setdefault("_id", "seed%s%d" % (collection, number))
             arrays = {k: row.pop(k) for k in [k for k, v in row.items() if isinstance(v, list)]}
-            if name not in schema_columns:
-                print("-- no schema for %s" % name)
-                continue
             insert(space, collection, row, schema_columns[name])
             for field, items in arrays.items():
                 if field not in CHILD_TABLES:

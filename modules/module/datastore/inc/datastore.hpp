@@ -52,6 +52,20 @@ public:
   /// The next AWB number, prefixed.
   virtual Result<std::string> next_number(const std::string &prefix) = 0;
 
+  /// A company's document; @p company may be empty. As MongoDB has them, one
+  /// collection per company, unless a store keeps them otherwise.
+  virtual Result<std::string> add_document(const std::string &company,
+                                           const Document &d) {
+    return insert_one(
+        {"xpmile", company.empty() ? "attachment" : company + "_attachment"}, d);
+  }
+  /// A company's documents, without their ids. Uploads are stored under another
+  /// name than this reads, so here they are not listed.
+  virtual Result<std::vector<Document>> find_documents(const std::string &company,
+                                                       const Filter &f) {
+    return find_many({"xpmile", company}, f, {{}, {"_id"}});
+  }
+
   virtual Result<std::string> put_file(const std::string &name,
                                        const std::string &content_type,
                                        const std::vector<std::uint8_t> &data) = 0;

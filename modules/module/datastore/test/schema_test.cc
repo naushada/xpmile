@@ -274,7 +274,7 @@ TEST(SchemaFiles, AllLoad) {
 TEST(SchemaDir, LoadsEveryShippedFile) {
   const auto loaded = ds::load_schema_dir(XPMILE_SCHEMA_DIR);
   ASSERT_TRUE(loaded.ok()) << loaded.error;
-  EXPECT_EQ(loaded.value.size(), 15u);
+  EXPECT_EQ(loaded.value.size(), 16u);
   EXPECT_EQ(loaded.value.count("idp.account"), 1u);
 }
 
