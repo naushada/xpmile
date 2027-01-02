@@ -16,8 +16,19 @@ As of 2027-01-02.
 | 3: Lua schema | In progress | Loader, schema files and report mode (up to pull request #123). Writes are not refused; `MongoStore` creates no indexes and purges nothing |
 | 4: access control | Not started | Needs the first answer under "Needed from you" |
 | 5: DDL | Done, except one item | `--sql-plan` and `--sql-apply` work (`modules/module/sqldb/`). Stopping a start on a mismatch comes with `SqlStore` in phase 6 |
-| 6: `SqlStore` | In progress | `SqlStore` passes the shared store tests. The server does not use it yet: no startup selection or schema check, and `wsdbagent` cannot run it |
+| 6: `SqlStore` | In progress | The server runs on it (experimental, local only) and refuses to start if the tables differ. `wsdbagent` cannot run it. See the gaps below |
 | 7 to 9: SSO, identity provider, finish | Not started | |
+
+**Gaps on PostgreSQL**, found by `E2E_BACKEND=postgres test/e2e/run.sh`
+(only `logs` passes):
+
+- Document upload and listing use one collection per company name. No schema
+  describes those, so they fail. Needs a design decision.
+- Handlers filter on fields no schema declares (`altRefNo`, `senderRefNo`,
+  `accountCode` on shipments, `loginCredentials.accountPassword`). The answer is
+  500 where MongoDB finds nothing or matches stored data.
+- Writes with undeclared fields or wrong types are refused. The test data has
+  some on purpose; whether real clients send any is unchecked.
 
 **Order from here:** phase 5, then 6, then 4. The phases keep their numbers.
 Access control wraps either backend, so it can be added after `SqlStore`; until

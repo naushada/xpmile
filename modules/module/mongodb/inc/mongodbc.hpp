@@ -405,8 +405,8 @@ public:
    * @return A @c JsonExtract variant holding the extracted value, or
    *         @c std::monostate on failure.
    */
-  JsonExtract from_json(const std::string &json_obj,
-                        const std::string &key) const;
+  static JsonExtract from_json(const std::string &json_obj,
+                        const std::string &key);
   ///@}
 
 private:

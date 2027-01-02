@@ -105,6 +105,14 @@ TEST(DbOptions, SqlPlanAndApplyNeedOnlyTheAddress) {
   EXPECT_EQ("", resolve_db_options(in).error);
 }
 
+TEST(DbOptions, SqlRunsTheServerWithOnlyTheAddress) {
+  auto in = sql();
+  in.sql_plan = false;
+  const auto o = resolve_db_options(in);
+  EXPECT_EQ("", o.error);
+  EXPECT_FALSE(o.remote);
+}
+
 TEST(DbOptions, SqlOptionsThatCannotBeActedOnFail) {
   const auto fails = [](const DbOptionsInput &in) {
     const auto error = resolve_db_options(in).error;
@@ -122,9 +130,6 @@ TEST(DbOptions, SqlOptionsThatCannotBeActedOnFail) {
   EXPECT_TRUE(fails(in));
   in = sql();
   in.sql_apply = true;   // both
-  EXPECT_TRUE(fails(in));
-  in = sql();
-  in.sql_plan = false;   // the server cannot run on SQL yet
   EXPECT_TRUE(fails(in));
   in = sql("");
   EXPECT_TRUE(fails(in));

@@ -72,6 +72,59 @@ def idp():
     }
 
 
+# The child tables of the arrays the starting records have.
+CHILD_TABLES = {"ssoIdentities": "account_sso_identity",
+                "redirectUris": "idp_client_redirect_uri",
+                "postLogoutRedirectUris": "idp_client_post_logout_uri"}
+
+
+def literal(value):
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return "'%s'" % str(value).replace("'", "''")
+
+
+def columns(record, prefix=""):
+    for name, value in record.items():
+        if isinstance(value, dict):
+            yield from columns(value, prefix + name + "__")
+        else:
+            yield prefix + name, value
+
+
+def insert(space, table, row, known):
+    # a field no schema declares has no column
+    names = [n for n in row if n in known]
+    print('INSERT INTO "%s"."%s" (%s) VALUES (%s);' % (
+        space, table, ", ".join('"%s"' % n for n in names),
+        ", ".join(literal(row[n]) for n in names)))
+
+
+def postgres(records):
+    # The tables exist and are empty. Which columns each has is read from the schemas.
+    schema_columns = json.load(sys.stdin)
+    for name, rows in records.items():
+        space, collection = name.split(".")
+        for number, record in enumerate(rows):
+            row = dict(columns(record))
+            row.setdefault("_id", "seed%s%d" % (collection, number))
+            arrays = {k: row.pop(k) for k in [k for k, v in row.items() if isinstance(v, list)]}
+            if name not in schema_columns:
+                print("-- no schema for %s" % name)
+                continue
+            insert(space, collection, row, schema_columns[name])
+            for field, items in arrays.items():
+                if field not in CHILD_TABLES:
+                    continue
+                for position, item in enumerate(items):
+                    child = item if isinstance(item, dict) else {"value": item}
+                    child = dict(child, parent_id=row["_id"], position=position)
+                    table = CHILD_TABLES[field]
+                    insert(space, table, child, schema_columns[space + "." + table])
+
+
 def mongodb(records):
     # The "xpmile" namespace is whichever database the connection URI names.
     print("for (const d of ['shopdb', 'idp']) db.getSiblingDB(d).dropDatabase();")
@@ -84,4 +137,4 @@ def mongodb(records):
 
 
 backend, suite = sys.argv[1], sys.argv[2]
-{"mongodb": mongodb}[backend]({"accounts": accounts, "inventory": inventory, "shipments": shipments, "documents": documents, "logs": logs, "idp": idp}[suite]())
+{"mongodb": mongodb, "postgres": postgres}[backend]({"accounts": accounts, "inventory": inventory, "shipments": shipments, "documents": documents, "logs": logs, "idp": idp}[suite]())

@@ -644,7 +644,7 @@ bool MongodbClient::delete_file(const std::string &oid_str) {
 }
 
 JsonExtract MongodbClient::from_json(const std::string &json_obj,
-                                     const std::string &key) const {
+                                     const std::string &key) {
   bsoncxx::document::value doc_val = bsoncxx::from_json(json_obj.c_str());
   bsoncxx::document::view doc = doc_val.view();
 

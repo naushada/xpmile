@@ -408,6 +408,12 @@ public:
             std::unique_ptr<IMongodbClient> db,
             std::unique_ptr<WsDbServer> wsServer = nullptr,
             ds::Schemas schemas = {});
+  /**
+   * @brief Construct the server over any data store, as with PostgreSQL.
+   * @param store  Checks its own writes against the schemas.
+   */
+  WebServer(std::string _ip, ACE_UINT16 _port, ACE_UINT32 workerPool,
+            std::unique_ptr<ds::IDataStore> store);
   virtual ~WebServer();
 
   /// Start the reactor event loop; returns when the server stops.

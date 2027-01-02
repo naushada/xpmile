@@ -12,16 +12,14 @@ DbOptions fail(const std::string &why) {
 
 namespace {
 
-/// --db-backend sql, which so far only prepares the database.
+/// --db-backend sql: the server, or preparing its database. Direct only.
 DbOptions resolve_sql(const DbOptionsInput &in) {
   if (!in.uri.empty())
     return fail("--mongo-db-uri cannot be given with --db-backend sql");
   if (in.remote_db || in.location == "remote")
-    return fail("--sql-plan and --sql-apply run where the database is, not remotely");
+    return fail("--db-backend sql cannot be used remotely yet");
   if (in.sql_plan && in.sql_apply)
     return fail("give --sql-plan or --sql-apply, not both");
-  if (!in.sql_plan && !in.sql_apply)
-    return fail("the server cannot run on SQL yet; only --sql-plan and --sql-apply");
   if (in.sql_uri.rfind("postgresql://", 0) != 0 && in.sql_uri.rfind("postgres://", 0) != 0)
     return fail("--sql-uri is required and must start with postgresql://");
   return {};

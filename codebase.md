@@ -97,7 +97,7 @@ Parses command-line flags with `ACE_Get_Opt`, then:
 | `--email-from-name/id/password` | — | Outgoing email credentials |
 | `--db-location` | `local` | `local` or `remote` (through ws-db-agent) |
 | `--remote-db` | off | Same as `--db-location remote` |
-| `--db-backend` | `mongo` | `mongo` or `sql`. With `sql` the server only prepares the database (below) and exits |
+| `--db-backend` | `mongo` | `mongo` or `sql` (experimental, local only). On `sql` the server starts only if the tables match the schemas |
 | `--sql-uri` | | `postgresql://` address; `PGPASSWORD` keeps the password off the command line |
 | `--sql-plan` | off | Print the SQL that the schemas need, to stdout. Exit 2 if a change is refused |
 | `--sql-apply` | off | Run that SQL in one transaction, and print it |
@@ -325,9 +325,9 @@ Tests: translation in `offtarget`; behaviour every store must have in `datastore
 
 ## sqldb module — SQL backend (started)
 
-`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. `plan_changes` compares the tables with what a database holds: it adds new tables, optional columns and indexes, and refuses everything else. `postgres.hpp` reads the catalog and applies the plan, through `libpq`. The server uses it for `--sql-plan` and `--sql-apply` only.
+`modules/module/sqldb/`: `ddl.hpp` turns the Lua schemas into tables (`sqldb::tables_of`) and the SQL that creates them (`sqldb::create_sql`). An object's fields are columns named `a__b`; an array is a child table keyed by `parent_id` and `position`. What standard SQL cannot express the same way is in `sql_dialect.hpp` (`ISqlDialect`; only PostgreSQL). The same schemas always give the same text. `plan_changes` compares the tables with what a database holds: it adds new tables, optional columns and indexes, and refuses everything else. `postgres.hpp` reads the catalog and applies the plan, through `libpq`. The server uses it for `--sql-plan`, `--sql-apply` and the check at start.
 
-`sql_store.hpp` is `ds::IDataStore` on PostgreSQL, with the query building in `sql_query.hpp` (pure, every value a bound parameter). **The server does not use it yet.**
+`sql_store.hpp` is `ds::IDataStore` on PostgreSQL, with the query building in `sql_query.hpp` (pure, every value a bound parameter). The server uses it with `--db-backend sql`, which is experimental: see the gaps in `docs/design/sqldb/sqldb-tdd-plan.md`.
 
 Tests: `ddl_test.cc` and `plan_test.cc` in `offtarget`; `sql_query_test.cc` too; `postgres_test.cc`, `sql_store_test.cc` and the shared behaviour tests in `offtarget-db` (needs `XPMILE_TEST_SQL_URI`, and drops the `idp` and `xpmile` schemas there).
 
