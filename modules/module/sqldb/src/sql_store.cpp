@@ -662,6 +662,50 @@ ds::Result<std::string> SqlStore::next_number(const std::string &prefix) {
   });
 }
 
+namespace {
+
+const ds::Collection kDocuments{"xpmile", "document"};
+
+} // namespace
+
+ds::Result<std::string> SqlStore::add_document(const std::string &company,
+                                               const ds::Document &d) {
+  ds::Document row, content;
+  for (const auto &[name, value] : d) {
+    // The names MongoDB refuses, so that both answer the same way.
+    if (name.empty() || name[0] == '$' || name.find('.') != std::string::npos)
+      return {ds::Status::Invalid, {}, "bad field name"};
+    const bool column = (name == "userId" || name == "file" || name == "_id") &&
+                        std::holds_alternative<std::string>(value);
+    if (column)
+      row.emplace(name, value);
+    else if (name != "corporate" && name != "uploaded")
+      content.emplace(name, value);
+  }
+  if (!company.empty())
+    row.emplace("corporate", company);
+  row.emplace("uploaded", true);
+  if (!content.empty())
+    row.emplace("content", ds::Value(std::move(content)));
+  return insert_one(kDocuments, row);
+}
+
+ds::Result<std::vector<ds::Document>> SqlStore::find_documents(const std::string &,
+                                                               const ds::Filter &f) {
+  // The filter names the company.
+  ds::Filter listed = f;
+  listed.not_equal("uploaded", true);
+  auto found = find_many(kDocuments, listed, {{}, {"_id", "uploaded"}});
+  for (auto &d : found.value)
+    if (const auto content = d.find("content"); content != d.end()) {
+      const ds::Value rest = content->second;
+      d.erase(content);
+      if (const auto *members = std::get_if<ds::Document>(&rest))
+        d.insert(members->begin(), members->end());
+    }
+  return found;
+}
+
 ds::Result<std::string> SqlStore::put_file(const std::string &name,
                                            const std::string &content_type,
                                            const std::vector<std::uint8_t> &data) {

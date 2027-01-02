@@ -1147,19 +1147,19 @@ std::string MicroService::handle_document_POST(std::string &in,
              ACE_TEXT("%D [Worker:%t] %M %N:%l http body length %zu\n"),
              content.length()));
   const auto attachment = document_from_json(content);
-  std::string coll("attachment");
+  std::string company;
   if (attachment) {
     const json body = json::parse(content, nullptr, false);
     if (body.is_object() && body.contains("corporate") &&
         body["corporate"].is_string())
-      coll = body["corporate"].get<std::string>() + "_attachment";
+      company = body["corporate"].get<std::string>();
   }
-  if (!attachment || !usable_collection_name(coll)) {
+  if (!attachment || (!company.empty() && !usable_collection_name(company))) {
     json err = {{"status", "failure"}, {"cause", "Invalid JSON"}, {"error", 400}};
     return build_responseERROR(err.dump(), "400 Bad Request");
   }
 
-  const auto created = store.insert_one({"xpmile", coll}, *attachment);
+  const auto created = store.add_document(company, *attachment);
   if (created.ok())
     return build_responseOK("{\"oid\" : \"" + created.value + "\"}");
   if (created.status == ds::Status::Unavailable)
@@ -1603,8 +1603,7 @@ std::string MicroService::handle_document_GET(std::string &in,
     filter.equals("userId", userId).equals("file", fileName);
 
   if (usable_collection_name(corporate)) {
-    const auto found =
-        store.find_many({"xpmile", corporate}, filter, {{}, {"_id"}});
+    const auto found = store.find_documents(corporate, filter);
     if (!found.ok())
       return database_error();
     if (!found.value.empty()) {

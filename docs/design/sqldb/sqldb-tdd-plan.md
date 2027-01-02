@@ -22,13 +22,16 @@ As of 2027-01-02.
 **Gaps on PostgreSQL**, found by `E2E_BACKEND=postgres test/e2e/run.sh`
 (only `logs` passes):
 
-- Document upload and listing use one collection per company name. No schema
-  describes those, so they fail. Needs a design decision.
 - Handlers filter on fields no schema declares (`altRefNo`, `senderRefNo`,
   `accountCode` on shipments, `loginCredentials.accountPassword`). The answer is
   500 where MongoDB finds nothing or matches stored data.
 - Writes with undeclared fields or wrong types are refused. The test data has
   some on purpose; whether real clients send any is unchecked.
+
+Documents: PostgreSQL keeps every company's in one `xpmile.document` table
+(`document.lua`); MongoDB keeps a collection per company until the migration.
+On both, uploads are stored but never listed: `POST` writes to
+`<company>_attachment` and `GET` reads `<company>`.
 
 **Order from here:** phase 5, then 6, then 4. The phases keep their numbers.
 Access control wraps either backend, so it can be added after `SqlStore`; until
